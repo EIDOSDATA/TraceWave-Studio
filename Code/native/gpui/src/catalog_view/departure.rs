@@ -5,6 +5,7 @@ use crate::note::Note;
 use crate::workspace::{control, label, section_title};
 use gpui::{App, Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*};
 use serde_json::Value;
+use uuid::Uuid;
 
 /// @brief 검색 조건과 원문 ID를 요청한 시점 그대로 보관한다.
 pub(super) enum Destination
@@ -23,6 +24,7 @@ pub(super) enum Destination
 /// @brief 확인하지 않은 이동은 현재 편집기의 내용과 후보 개정을 건드리지 않는다.
 pub(super) struct Decision
 {
+    id: Uuid,
     destination: Destination,
     stay: FocusHandle,
 }
@@ -115,7 +117,7 @@ impl CatalogView
         }
         let stay = cx.focus_handle().tab_index(0).tab_stop(true);
         stay.focus(window, cx);
-        self.decision = Some(Decision { destination: target, stay });
+        self.decision = Some(Decision { id: Uuid::new_v4(), destination: target, stay });
         cx.notify();
         None
     }
@@ -203,9 +205,10 @@ impl CatalogView
         cx.notify();
     }
 
-    fn decide(&mut self, discard: bool, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 같은 복원을 다시 요청한 경우에도 현재 확인창에서 받은 결정만 실행한다.
+    fn decide(&mut self, id: Uuid, discard: bool, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(pending) = self.decision.take() else
+        let Some(pending) = self.decision.take_if(|decision| decision.id == id) else
         {
             return;
         };
@@ -222,6 +225,7 @@ impl CatalogView
     /// @brief 뒤의 명령을 탭 순서에서 제외하고 계속 편집을 기본 선택으로 둔다.
     pub(super) fn decision_panel(&self, pending: &Decision, cx: &mut Context<Self>) -> Div
     {
+        let id = pending.id;
         let (warning, confirm) = match pending.destination
         {
             Destination::Apply => (
@@ -247,17 +251,17 @@ impl CatalogView
                 .aria_label(format!("{} · {warning}", pending.destination.action()))
                 .child(label("catalog-destination", pending.destination.action().to_owned()))
                 .child(warning))
-            .child(div().flex().gap_2()
+            .child(div().id(format!("catalog-decision-actions-{id}")).flex().gap_2()
                 .child(control("catalog-stay", "계속 편집", 0).track_focus(&pending.stay)
-                    .on_click(cx.listener(|view, _, window, cx| view.decide(false, window, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.decide(id, false, window, cx))))
                 .child(control("catalog-discard", confirm, 1)
-                    .on_click(cx.listener(|view, _, window, cx| view.decide(true, window, cx)))))
-            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx|
+                    .on_click(cx.listener(move |view, _, window, cx| view.decide(id, true, window, cx)))))
+            .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape"
                 {
                     cx.stop_propagation();
-                    view.decide(false, window, cx);
+                    view.decide(id, false, window, cx);
                 }
             }))
     }
