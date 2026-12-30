@@ -64,6 +64,9 @@ fn selection_and_review_do_not_activate_the_candidate()
     assert_eq!(baseline.active, Some(FIRST));
     assert_ne!(baseline.describe(Some(FIRST)), baseline.describe(Some(SECOND)));
     let chosen = baseline.select(&project, Some(SECOND)).unwrap();
+    let again = baseline.select(&project, Some(SECOND)).unwrap();
+    assert_eq!(again.id, chosen.id);
+    assert_ne!(again.request, chosen.request);
     assert_eq!(chosen.report["source_refs"], json!(["도면 B"]));
     assert_eq!(chosen.report["active_scenario_id"], json!(FIRST));
     assert_eq!(chosen.conditions.as_ref().unwrap()["missing"].as_array().unwrap().len(), 6);

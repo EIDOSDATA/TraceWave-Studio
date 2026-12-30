@@ -180,7 +180,7 @@ impl ScenarioEditor
     }
 
     /// @brief 검토 전에는 활성화 명령을 제공하지 않는다.
-    fn actions(&self, cx: &mut Context<Workspace>) -> Div
+    fn actions(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let primary = match (self.applied, &self.review)
         {
@@ -192,14 +192,20 @@ impl ScenarioEditor
             }
             (None, None) => button("scenario-preview", "환경 전환 검토", 21, Action::Preview, cx),
         };
-        div().w_full().flex().flex_wrap().gap_2()
+        // 기준 PCB를 거쳐 같은 후보를 다시 골라도 이전 조건 열기와 검토 단추는 만료한다.
+        let request = self.review.as_ref().map_or(self.selected.request, |review| review.command);
+        div().id(format!("scenario-actions-{request}")).w_full().flex().flex_wrap().gap_2()
             .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)))
             .when_some(self.installation_candidate().filter(|_| self.review.is_none()), |bar, id| bar
                 .child(control("scenario-open-installation", "선택한 설치 조건 열기", 22)
                     .track_focus(&self.conditions_focus)
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
-                        workspace.open_selected_conditions(id, window, cx);
+                        if workspace.scenario_editor.as_ref().is_some_and(|editor|
+                            editor.selected.request == request && editor.review.is_none())
+                        {
+                            workspace.open_selected_conditions(id, window, cx);
+                        }
                     }))))
             .when(self.source.choices.len() > 1 && self.review.is_none(), |bar| bar
                 .child(button("scenario-new", "새 설치 시나리오", 23, Action::New, cx)))

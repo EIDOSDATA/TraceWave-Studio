@@ -38,6 +38,7 @@ impl Choice
 /// @brief 선택은 현재 개정이나 실제 활성 환경을 바꾸지 않는 조회다.
 pub(super) struct Selection
 {
+    pub(super) request: Uuid,
     pub id: Option<Uuid>,
     pub report: Value,
     pub conditions: Option<Value>,
@@ -56,7 +57,7 @@ pub(super) struct Baseline
 pub(super) struct Review
 {
     revision: Uuid,
-    command: Uuid,
+    pub(super) command: Uuid,
     input: Value,
     pub selected: Option<Uuid>,
 }
@@ -122,6 +123,7 @@ impl Baseline
         let conditions = id.map(|id| project.desktop_installation_conditions(self.revision, id, &[])).transpose()?;
         Ok(Selection
         {
+            request: Uuid::new_v4(),
             id,
             report,
             conditions,

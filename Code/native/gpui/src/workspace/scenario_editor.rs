@@ -191,7 +191,15 @@ impl ScenarioEditor
             }
             Action::Preview if self.review.is_none() =>
             {
-                self.review = Some(self.source.review(&workspace.project, &self.selected, self.reason(cx)?)?);
+                let reason = self.reason(cx)?;
+                let review = self.source.review(&workspace.project, &self.selected, reason);
+                if review.is_err() && self.selected.id != self.source.active
+                    && (reason.trim().is_empty() || reason.chars().count() > 512 || reason.contains('\0'))
+                {
+                    self.reason_target.request();
+                    self.reason_target.focus.focus(window, cx);
+                }
+                self.review = Some(review?);
                 self.scroll.set_offset(Default::default());
                 self.action_focus.focus(window, cx);
             }
