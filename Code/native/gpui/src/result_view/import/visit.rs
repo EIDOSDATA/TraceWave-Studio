@@ -4,6 +4,20 @@ use super::{FocusHandle, ImportView, Project, ReviewState, Tab, Uuid, Window, Wo
 use crate::result_view::ResultView;
 use gpui::{Context, Div, Stateful};
 
+/// @brief 파일 포트가 같아도 급전과 기준면의 출처가 바뀌면 단추의 의미가 달라진다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Editing
+{
+    Port
+    {
+        index: usize,
+        feed: Option<Uuid>,
+        use_design: bool,
+        rejected: bool,
+    },
+    Columns(Uuid),
+}
+
 /// @brief 코어의 등록 명령은 그대로 두고 화면에서 달라지는 편집 위치와 오류 상태를 구분한다.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Target
@@ -11,7 +25,7 @@ struct Target
     revision: Uuid,
     command: Option<Uuid>,
     state: ReviewState,
-    port: Option<(usize, bool)>,
+    editing: Option<Editing>,
 }
 
 impl Target
@@ -24,7 +38,8 @@ impl Target
             revision: project.head(),
             command: import.draft.as_ref().map(|draft| draft.command),
             state: import.state(project),
-            port: import.port_editor.as_ref().map(|editor| editor.position()),
+            editing: import.port_editor.as_ref().map(|editor| editor.position())
+                .or_else(|| import.csv_editor.as_ref().map(|editor| Editing::Columns(editor.generation))),
         }
     }
 }
@@ -122,6 +137,12 @@ mod tests
 {
     use super::*;
 
+    /// @brief 이전 명령을 구분할 때 입력 문자열 자체는 포함하지 않는다.
+    fn port(index: usize, feed: Option<Uuid>, use_design: bool, rejected: bool) -> Option<Editing>
+    {
+        Some(Editing::Port { index, feed, use_design, rejected })
+    }
+
     /// @brief 입력 도중에는 포트 단추를 유지하고 왕복과 중복 오류 복귀에서는 새 단추를 만든다.
     #[test]
     fn preserves_only_continuous_port_editing()
@@ -131,22 +152,55 @@ mod tests
             revision: Uuid::new_v4(),
             command: Some(Uuid::new_v4()),
             state: ReviewState::Editing,
-            port: Some((0, false)),
+            editing: port(0, None, false, false),
         };
         let mut visit = Visit::default();
         visit.update(target, false);
         let first = visit;
         visit.update(target, true);
         assert!(first == visit);
-        target.port = Some((1, false));
+        target.editing = port(1, None, false, false);
         visit.update(target, true);
-        target.port = Some((0, false));
+        target.editing = port(0, None, false, false);
         visit.update(target, true);
         assert_ne!(first.id(), visit.id());
         let before = visit;
-        target.port = Some((0, true));
+        target.editing = port(0, None, false, true);
         visit.update(target, true);
         assert!(before != visit);
+    }
+
+    /// @brief 동일 포트의 연결과 기준면을 왕복해도 이전 선택 또는 열 대응으로 돌아가지 않는다.
+    #[test]
+    fn expires_same_port_toggles_and_column_changes()
+    {
+        let mut target = Target
+        {
+            revision: Uuid::new_v4(),
+            command: Some(Uuid::new_v4()),
+            state: ReviewState::Editing,
+            editing: port(0, None, false, false),
+        };
+        let mut visit = Visit::default();
+        visit.update(target, true);
+        let feed = Some(Uuid::new_v4());
+        let mut paths = std::collections::HashSet::from([visit.id()]);
+        for editing in [
+            port(0, feed, false, false),
+            port(0, feed, true, false),
+            port(0, feed, false, false),
+            port(0, None, false, false),
+            Some(Editing::Columns(Uuid::new_v4())),
+            Some(Editing::Columns(Uuid::new_v4())),
+        ]
+        {
+            target.editing = editing;
+            visit.update(target, true);
+            assert!(paths.insert(visit.id()));
+            let continuous = visit;
+            visit.update(target, true);
+            assert!(continuous == visit);
+        }
     }
 
     /// @brief 같은 개정에서 다시 검토하거나 취소로 복귀한 뒤에는 이전 등록 명령을 받지 않는다.
@@ -158,7 +212,7 @@ mod tests
             revision: Uuid::new_v4(),
             command: Some(Uuid::new_v4()),
             state: ReviewState::Ready,
-            port: None,
+            editing: None,
         };
         let mut visit = Visit::default();
         visit.update(target, false);

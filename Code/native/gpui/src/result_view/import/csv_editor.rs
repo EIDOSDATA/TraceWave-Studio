@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Result, SelectedCsvColumns, SelectedNetworkFile};
 
-use super::navigation::{Page, Pager, invoke};
-use crate::result_view::{array, measurement::editor::Input, status, workbench::command};
+use super::{Uuid, navigation::{Page, Pager}, visit::Visit};
+use crate::result_view::{array, measurement::editor::Input, status};
 use crate::workspace::{Workspace, control, named_control, section_title};
 
 const PAGE: usize = 4;
@@ -29,6 +29,7 @@ struct Pair
 /// @brief 원래 대응과 분리된 직접 입력값과 페이지 위치를 보존한다.
 pub(super) struct CsvEditor
 {
+    pub(super) generation: Uuid,
     seed: Option<SelectedCsvColumns>,
     choices: Map<String, Value>,
     entry: FocusHandle,
@@ -63,6 +64,7 @@ impl CsvEditor
         let impedance = Input::new("csv-edit-z0","포트 순서의 참조 임피던스 Ω, 비우면 미정",joined(&mapping["z0_ohm"]),93,scroll,window,cx);
         let mut result = Self
         {
+            generation: Uuid::new_v4(),
             seed,
             choices,
             entry: count.handle(cx),
@@ -117,12 +119,13 @@ impl CsvEditor
         }
         self.ports = ports;
         self.offset = 0;
-        self.clear_diagnostic();
+        self.begin_update();
     }
 
-    /// @brief 입력 변경 뒤 이전 진단이 현재 값으로 오해되지 않게 한다.
-    fn clear_diagnostic(&mut self)
+    /// @brief 행렬·형식을 바꾸거나 다시 검토하면 기존 진단과 이전 단추를 함께 만료한다.
+    fn begin_update(&mut self)
     {
+        self.generation = Uuid::new_v4();
         self.error = None;
         self.review = None;
     }
@@ -198,7 +201,7 @@ impl CsvEditor
     }
 
     /// @brief 입력 오류가 있으면 편집기를 유지하고 대응을 고칠 수 있도록 한다.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
+    pub(super) fn render(&self, visit: Visit, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let common = CHOICES.into_iter().enumerate().map(|(index,(key,label,options))|
         {
@@ -210,12 +213,12 @@ impl CsvEditor
                     let active = self.choices.get(key) == Some(&selected);
                     let button = named_control(format!("csv-edit-{key}-{choice}"),*title,60+index as isize*5+choice as isize)
                         .role(Role::RadioButton).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)));
-                    command(button, cx, move |view, _|
+                    visit.command(button, cx, move |view, _|
                     {
                         if let Some((editor,file)) = view.import.csv_editor.as_mut().zip(view.import.csv_file.as_ref())
                         {
                             editor.choices.insert(key.to_owned(),selected.clone());
-                            editor.clear_diagnostic();
+                            editor.begin_update();
                             if matches!(key,"header" | "delimiter")
                             {
                                 editor.read_header(file);
@@ -238,7 +241,7 @@ impl CsvEditor
             .when(!self.names.is_empty(), |pane| pane.child(self.header_names(cx)))
             .child(div().flex().flex_wrap().items_end().gap_2()
                 .child(self.count.render())
-                .child(invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
+                .child(visit.invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
             .child(self.frequency.render()).child(self.ignores.render()).child(self.impedance.render())
             .when(total > 0, |panel| panel
                 .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}~{end}번 · 총 {total}개", self.offset+1)))
@@ -249,8 +252,8 @@ impl CsvEditor
                     .aria_label(error.clone()).child(error.clone())))
             .when_some(self.review.as_ref(), |panel,review| panel.children(super::preview::review_issues(review)))
             .child(div().flex().flex_wrap().gap_2()
-                .child(invoke(control("csv-edit-review", "입력한 열 대응 검토", 410), cx, review))
-                .child(command(control("csv-edit-cancel", "대응 편집 취소", 411), cx, |view, _|
+                .child(visit.invoke(control("csv-edit-review", "입력한 열 대응 검토", 410), cx, review))
+                .child(visit.command(control("csv-edit-cancel", "대응 편집 취소", 411), cx, |view, _|
                 {
                     view.import.csv_editor = None;
                     Some(view.import.mapping_edit_focus.handle())
@@ -347,6 +350,7 @@ fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
             }
             else
             {
+                editor.begin_update();
                 editor.error = Some(format!("E_SCHEMA 포트 수는 1~{}의 정수로 입력하세요.",SelectedCsvColumns::MAX_PORTS));
                 editor.refocus().focus(window,cx);
             }
@@ -364,7 +368,7 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         let links = view.import.draft.as_ref().filter(|draft| std::rc::Rc::ptr_eq(&file, &draft.source))
             .map(|draft| draft.links.clone()).unwrap_or_default();
         let editor = view.import.csv_editor.as_mut()?;
-        editor.clear_diagnostic();
+        editor.begin_update();
         let checked = editor.columns(cx).and_then(|columns|
         {
             super::Draft::checked(project, file, super::ImportFormat::Csv(columns), links)

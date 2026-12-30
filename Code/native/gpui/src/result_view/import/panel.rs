@@ -25,7 +25,7 @@ impl ImportView
         }
         if let Some((editor, file)) = self.csv_editor.as_ref().zip(self.csv_file.as_ref())
         {
-            return panel.child(csv_file(file)).child(editor.render(cx));
+            return panel.child(csv_file(file)).child(editor.render(self.visit, cx));
         }
         panel = panel.child(self.choices(state != ReviewState::Pending, cx))
             .when_some(self.notice.as_ref(), |panel, (message, failed)|

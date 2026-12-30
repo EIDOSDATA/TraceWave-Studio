@@ -1,6 +1,6 @@
 //! @brief 원문 순서의 파일 포트마다 프로젝트 급전과 교정 기준면의 입력을 독립적으로 보존한다.
 
-use super::super::{FocusHandle, FocusTarget, ReviewState, Tab, Window, Workspace};
+use super::super::{FocusHandle, FocusTarget, ReviewState, Tab, Window, Workspace, visit::Editing};
 use super::{Draft, Links, Project, Uuid, array, links::duplicated};
 use crate::result_view::measurement::editor::Input;
 use gpui::{App, Context, ScrollHandle};
@@ -81,10 +81,17 @@ impl Editor
         })
     }
 
-    /// @brief 포트 순번과 검토 거절 여부를 대조해 오류 복귀 직전의 조작을 구분한다.
-    pub(in crate::result_view::import) fn position(&self) -> (usize, bool)
+    /// @brief 같은 파일 포트에서 급전을 해제하거나 설계 기준면으로 바꾸기 전의 조작을 구분한다.
+    pub(in crate::result_view::import) fn position(&self) -> Editing
     {
-        (self.index, self.error.is_some())
+        let item = &self.items[self.index];
+        Editing::Port
+        {
+            index: self.index,
+            feed: item.id,
+            use_design: item.use_design,
+            rejected: self.error.is_some(),
+        }
     }
 
     /// @brief 아직 확정하지 않은 기준면이 있는 동안에는 다른 포트로 이동하지 않는다.
