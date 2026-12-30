@@ -93,7 +93,9 @@ impl StudyProgress
     pub(super) fn power_panel(&self, power: &StudyPower, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let title = format!("수준 {} 전력 수지 표", power.candidate + 1);
-        let pane = div().id("study-progress-power-focus").accessibility_id("study-progress-power-focus").role(Role::Group)
+        // 같은 수준에서 주파수만 바꾸면 초점을 유지하고 다른 실행의 이전 단추는 만료한다.
+        let pane = div().id(format!("study-power-{}-{}-{}", power.study, power.candidate, power.run))
+            .accessibility_id("study-progress-power-focus").role(Role::Group)
             .aria_label(title.clone()).track_focus(&self.power_focus).anchor_scroll(Some(self.power_anchor.clone()))
             .flex().flex_col().gap_2().child(section_title(title).text_sm());
         let frames = entries(&power.report["rows"]);
