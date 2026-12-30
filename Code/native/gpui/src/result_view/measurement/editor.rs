@@ -553,6 +553,7 @@ fn review_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context
         draft.review = None;
         draft.review_id = Some(Uuid::new_v4());
         draft.range_error = None;
+        draft.quantities.invalid = None;
         view.notice = None;
         let outcome = draft.input(cx).and_then(|input| {
             let candidate = draft.preview(project,&input)?;
@@ -573,6 +574,10 @@ fn review_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context
             }
             Err(error) =>
             {
+                if draft.quantities.focus_problem(&error, window, cx)
+                {
+                    return None;
+                }
                 if let Some(side) = range::Endpoint::from_error(&error)
                 {
                     draft.range_error = Some(side);

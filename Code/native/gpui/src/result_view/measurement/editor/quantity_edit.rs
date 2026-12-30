@@ -1,10 +1,10 @@
 //! @brief 취득과 환경의 수량 입력에서 원래 값 문자열과 단위를 유지한다.
 
-use super::{Input, Review, input_pair, status, submitted_quantity, value_and_unit};
+use super::{Input, Review, status, submitted_quantity, value_and_unit};
 use crate::workspace::{Workspace, section_title};
-use gpui::{App, Context, Div, ScrollHandle, Window, div, prelude::*};
+use gpui::{App, Context, Div, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value, json};
-use tracewave_core::Result;
+use tracewave_core::{Error, Result};
 
 struct Field
 {
@@ -22,19 +22,45 @@ const FIELDS: [Field; 4] = [
     Field {id:"measurement-humidity",label:"습도",group:"environment",key:"humidity",units:"%, 1"},
 ];
 
-pub(super) struct Quantities([Input; FIELDS.len()]);
+const FORMAT: &str = "측정 수량을 값과 단위로 입력하십시오.";
+
+pub(super) struct Quantities
+{
+    fields: [Input; FIELDS.len()],
+    pub(super) invalid: Option<usize>,
+}
+
+/// @brief 빈 입력은 미정이며 값의 범위와 단위의 적합성은 코어가 검사한다.
+fn missing_unit(value: &str) -> bool
+{
+    !value.trim().is_empty() && value_and_unit(value, FORMAT).is_err()
+}
+
+/// @brief 미정으로 남긴 값과 단위만 빠진 입력, 정상 수량을 구분한다.
+#[test]
+fn measurement_quantities_distinguish_unset_and_incomplete_input()
+{
+    for value in ["0.250", "3.50", "3.5 k Hz"]
+    {
+        assert!(missing_unit(value));
+    }
+    for value in ["", " ", "0.250 mW", "3.50 kHz", "25 degC", "42 %"]
+    {
+        assert!(!missing_unit(value));
+    }
+}
 
 impl Quantities
 {
     /// @brief 제출한 단위와 표기 변경을 검토 화면에서 바로 감지한다.
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Input>
     {
-        self.0.iter()
+        self.fields.iter()
     }
 
     pub(super) fn new(source: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self(FIELDS.map(|field| {
+        let fields = FIELDS.map(|field| {
             let value = &source["record"][field.group][field.key]["value"];
             let initial = if value.is_null()
             {
@@ -45,20 +71,64 @@ impl Quantities
                 submitted_text(submitted_quantity(source,&field.path())).unwrap_or_else(|| normalized_text(value))
             };
             Input::new(field.id,format!("{} ({})",field.label,field.units),initial,84,scroll,window,cx)
-        }))
+        });
+        Self { fields, invalid: None }
+    }
+
+    /// @brief 입력 순서상 처음으로 값과 단위가 분리되지 않은 수량에만 안내를 붙인다.
+    pub(super) fn focus_problem(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> bool
+    {
+        if !matches!(error, Error::Unit(FORMAT))
+        {
+            return false;
+        }
+        let Some(index) = self.fields.iter().position(|input| input.value(cx).is_ok_and(missing_unit)) else
+        {
+            return false;
+        };
+        let Some(handle) = self.fields[index].select_for_correction(window, cx) else
+        {
+            return false;
+        };
+        self.invalid = Some(index);
+        handle.focus(window, cx);
+        true
+    }
+
+    /// @brief 다른 입력의 수정과 조합 중에는 해당 칸의 안내를 유지한다.
+    pub(super) fn clear_corrected(&mut self, cx: &App) -> bool
+    {
+        if let Some(index) = self.invalid
+            && self.fields[index].value(cx).is_ok_and(|text| !missing_unit(text))
+        {
+            self.invalid = None;
+            return true;
+        }
+        false
     }
 
     pub(super) fn render(&self) -> Div
     {
-        let [power,bandwidth,temperature,humidity] = &self.0;
+        let field = |index: usize|
+        {
+            self.fields[index].render().when(self.invalid == Some(index), |input|
+            {
+                let item = &FIELDS[index];
+                let message = format!("{}에 값과 단위를 함께 입력하세요. 단위 {}", item.label, item.units);
+                input.child(div().mt_1().id("measurement-quantity-error").accessibility_id("measurement-quantity-error")
+                    .role(Role::Alert).aria_label(message.clone()).text_sm().p_2()
+                    .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
+            })
+        };
+        let pair = |index: usize| div().flex().gap(px(12.)).items_start().child(field(index)).child(field(index + 1));
         div().flex().flex_col().gap_2().child(section_title("측정 수량"))
             .child(status("measurement-quantity-format","0.25 mW처럼 값과 단위를 함께 입력합니다. 공란은 미정입니다.".to_owned()))
-            .child(input_pair(power,bandwidth)).child(input_pair(temperature,humidity))
+            .child(pair(0)).child(pair(2))
     }
 
     pub(super) fn collect(&self, evidence: &str, cx: &App, changes: &mut Map<String, Value>) -> Result<()>
     {
-        for (field,input) in FIELDS.iter().zip(&self.0)
+        for (field,input) in FIELDS.iter().zip(&self.fields)
         {
             let text = input.value(cx)?;
             if text == input.initial
@@ -71,7 +141,7 @@ impl Quantities
             }
             else
             {
-                let (value,unit) = value_and_unit(text,"측정 수량을 값과 단위로 입력하십시오.")?;
+                let (value,unit) = value_and_unit(text, FORMAT)?;
                 json!({"text":value,"unit":unit,"evidence":evidence,"source_refs":[]})
             };
             changes.insert(field.path(),change);

@@ -53,7 +53,7 @@ impl Draft
                         measurement.notice = None;
                         return true;
                     }
-                    return draft.clear_corrected_range(cx);
+                    return draft.clear_corrected_range(cx) || draft.quantities.clear_corrected(cx);
                 }
                 false
             });
