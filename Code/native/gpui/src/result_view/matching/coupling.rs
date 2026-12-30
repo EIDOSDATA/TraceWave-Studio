@@ -64,6 +64,11 @@ impl View
         self.input_generation = Uuid::new_v4();
     }
 
+    pub(super) fn has_load(&self) -> bool
+    {
+        self.load.is_some()
+    }
+
     pub(super) fn has_draft(&self) -> bool
     {
         self.draft.is_some()

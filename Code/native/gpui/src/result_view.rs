@@ -195,7 +195,7 @@ impl ResultView
     {
         self.leave_curve();
         self.tab = Tab::Matching;
-        self.matching.open(project);
+        self.matching.reenter(project);
         self.matching.entry_focus(cx)
     }
 
@@ -401,7 +401,7 @@ impl ResultView
         }
         if self.tab == Tab::Matching
         {
-            self.matching.open(project);
+            self.matching.reenter(project);
             return;
         }
         if self.tab == Tab::Measurement

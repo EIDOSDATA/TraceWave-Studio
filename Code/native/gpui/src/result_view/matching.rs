@@ -104,7 +104,33 @@ impl MatchingView
         }
     }
 
-    pub(super) fn open(&mut self, project: &Project)
+    /// @brief 상위 결과 탭이나 명령에서 돌아올 때도 열려 있던 자료를 다시 확인한다.
+    pub(super) fn reenter(&mut self, project: &Project)
+    {
+        self.coupling.renew_input();
+        self.open(project);
+        if self.has_draft()
+        {
+            return;
+        }
+        match self.page
+        {
+            Page::Result =>
+            {
+                self.reopen_outcome(project);
+            }
+            Page::Load if self.coupling.has_load() =>
+            {
+                if let Err(error) = self.recheck_load(project)
+                {
+                    self.rejected_load(error);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn open(&mut self, project: &Project)
     {
         match project.network_library(project.head())
         {
