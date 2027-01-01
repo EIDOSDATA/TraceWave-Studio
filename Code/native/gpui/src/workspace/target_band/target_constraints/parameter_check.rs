@@ -83,14 +83,24 @@ impl ParameterConstraints
             }
             let field = *field;
             let (key, title) = field.name();
-            Some(crate::workspace::named_control(format!("target-parameter-issue-{key}"), format!("{title} 편집"), 141)
+            let position = match field
+            {
+                ParameterField::Minimum => 0,
+                ParameterField::Maximum => 1,
+                ParameterField::Integer => 2,
+            };
+            let target = &self.corrections[position];
+            let button = crate::workspace::named_control(format!("target-parameter-issue-{key}"),
+                format!("{title} 편집"), 141 + position as isize)
+                .track_focus(&target.focus)
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
                     if view.accepts_parameter_action(selection)
                     {
                         view.begin_target_parameter_constraint_at(Some(field), window, cx);
                     }
-                })))
+                }));
+            Some(target.track(&self.scroll, button))
         }));
         let cards = div().flex().flex_wrap().gap_2().children(checks.iter().map(|(field, row)|
         {

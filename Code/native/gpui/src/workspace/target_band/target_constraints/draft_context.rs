@@ -15,20 +15,23 @@ pub(super) fn baseline(report: &Value) -> Div
         .child(label("target-draft-revision", format!("기준 개정 · {revision}")))
 }
 
+/// @brief 무차원의 단위 코드 1을 수치와 분리하고, 단위가 있는 값의 원문을 유지한다.
+pub(super) fn parameter_value(value: &str, unit: &str) -> String
+{
+    match (value, unit)
+    {
+        ("", _) => "미정".to_owned(),
+        (_, "1") => format!("{value} (무차원)"),
+        _ => format!("{value} {unit}"),
+    }
+}
+
 /// @brief 수식은 사용자의 원문으로 남기고 수식이 없는 경우에도 평가값의 미정 상태를 유지한다.
 pub(super) fn parameter(report: &Value) -> Div
 {
     let selected = &report["selection"];
     let quantity = &selected["evaluated"];
-    let value = text(&quantity["value"]);
-    let display = if value.is_empty()
-    {
-        "미정".to_owned()
-    }
-    else
-    {
-        format!("{value} {}", text(&quantity["unit"]))
-    };
+    let display = parameter_value(quantity["value"].as_str().unwrap_or_default(), text(&quantity["unit"]));
     let name = text(&selected["name"]);
     baseline(report)
         .child(label("target-draft-evaluation", format!("{name} · 현재 평가값 {display}")))
@@ -62,5 +65,21 @@ impl TargetConstraints
         let limit = number(&row["limit"], unit);
         panel.child(label("target-draft-measured",
             format!("저장된 검사 · {title} · 측정값 {measured} · 한계 {limit}")))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::parameter_value;
+
+    /// @brief 평가값과 한계, 초안에서 미정·직접 쓴 0·단위 코드를 구별한다.
+    #[test]
+    fn dimensionless_values_do_not_append_a_second_number()
+    {
+        assert_eq!(parameter_value("3.5", "1"), "3.5 (무차원)");
+        assert_eq!(parameter_value("0", "1"), "0 (무차원)");
+        assert_eq!(parameter_value("", "1"), "미정");
+        assert_eq!(parameter_value("25.000", "mm"), "25.000 mm");
     }
 }

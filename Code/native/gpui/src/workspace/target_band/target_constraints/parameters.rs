@@ -3,7 +3,7 @@
 use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
 use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft,
     related_conductors::RelatedConductors};
-use crate::workspace::navigation_control;
+use crate::{scroll_target::Target, workspace::navigation_control};
 use super::super::rule_results::LinkedForm;
 use gpui::{Context, Div, FocusHandle, Pixels, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     div, prelude::*, px, relative, rgb};
@@ -20,6 +20,11 @@ pub(super) struct ParameterConstraints
     offset: usize,
     board: FocusHandle,
     pub(super) edit_focus: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+    pub(super) corrections: [Target; 3],
+    choices: [Target; PAGE_SIZE],
+    edit: Target,
+    run: Target,
     pub(super) check_focus: FocusHandle,
     pub(super) check_anchor: ScrollAnchor,
     _check_subscription: Subscription,
@@ -39,12 +44,19 @@ impl ParameterConstraints
         let check_anchor = ScrollAnchor::for_handle(scroll.clone());
         let subscription = crate::workspace::scroll_focus_if(&check_focus, &check_anchor,
             |window| window.viewport_size().width < px(PAIRED_WIDTH), window, cx);
+        let edit_focus = cx.focus_handle().tab_index(94).tab_stop(true);
+        let mut target = |index| Target::new(cx.focus_handle().tab_index(index).tab_stop(true), window, cx);
         Self
         {
+            choices: std::array::from_fn(|i| target(75 + i as isize)),
+            corrections: std::array::from_fn(|index| target(141 + index as isize)),
+            run: target(95),
+            edit: Target::new(edit_focus.clone(), window, cx),
+            scroll: scroll.clone(),
             report,
             offset: 0,
             board: cx.focus_handle().tab_index(66).tab_stop(true),
-            edit_focus: cx.focus_handle().tab_index(94).tab_stop(true),
+            edit_focus,
             check_focus,
             check_anchor,
             _check_subscription: subscription,
@@ -112,8 +124,11 @@ impl ParameterConstraints
                     let id = uuid(&item["id"])?;
                     let name = item["name"].as_str()?.to_owned();
                     let active = selected == Some(id);
-                    Some(navigation_control(format!("target-parameter-option-{id}"), &name, 75 + index as isize, active)
-                        .on_click(cx.listener(move |view, _, _, cx| view.select_target_parameter(id, cx))))
+                    let target = self.choices.get(index)?;
+                    let choice = navigation_control(format!("target-parameter-option-{id}"), &name, 75 + index as isize, active)
+                        .track_focus(&target.focus)
+                        .on_click(cx.listener(move |view, _, _, cx| view.select_target_parameter(id, cx)));
+                    Some(target.track(&self.scroll, choice))
                 })))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |panel| panel.child(control("target-parameters-prev", "이전 매개변수", 92).track_focus(&self.previous)
@@ -121,10 +136,12 @@ impl ParameterConstraints
                 .when(end < items.len(), |panel| panel.child(control("target-parameters-next", "다음 매개변수", 93).track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(false, window, cx))))))
             .when(pending.is_none() && selected.is_some(), |panel| panel.child(div().flex().flex_wrap().gap_2()
-                .child(control("target-parameter-edit", "매개변수 한계 편집", 94).track_focus(&self.edit_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint_at(None, window, cx))))
-                .child(control("target-parameter-check-run", "매개변수 제약 검사", 95)
-                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))));
+                .child(self.edit.track(&self.scroll, control("target-parameter-edit", "매개변수 한계 편집", 94)
+                    .track_focus(&self.edit_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint_at(None, window, cx)))))
+                .child(self.run.track(&self.scroll, control("target-parameter-check-run", "매개변수 제약 검사", 95)
+                    .track_focus(&self.run.focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx)))))));
         match inspection
         {
             Some(result) if width >= px(PAIRED_WIDTH) => panel.child(div().w_full().flex().items_start().gap_3()
@@ -140,7 +157,7 @@ impl ParameterConstraints
         let name = text(&selection["name"]);
         let stored = &selection["evaluated"];
         let value = stored["value"].as_str().filter(|value| !value.is_empty());
-        let display = value.map_or_else(|| "미정".to_owned(), |value| format!("{value} {}", text(&stored["unit"])));
+        let display = super::draft_context::parameter_value(value.unwrap_or_default(), text(&stored["unit"]));
         let input = if let Some(formula) = selection["expression"].as_str()
         {
             format!("표현식 · {formula}")
@@ -163,7 +180,8 @@ impl ParameterConstraints
                 let name = text(&project_field(fields, &description)["label"]);
                 let value = match text(field(fields, &format!("{key}.mode")))
                 {
-                    "value" => format!("{} {}", text(field(fields, &description)), text(field(fields, &format!("{key}.unit")))),
+                    "value" => super::draft_context::parameter_value(
+                        text(field(fields, &description)), text(field(fields, &format!("{key}.unit")))),
                     "missing" => "한계 미정".to_owned(),
                     _ => "적용 안 함".to_owned(),
                 };
@@ -350,10 +368,7 @@ impl Workspace
                 if uuid(&parameters.report["revision_id"]) == Some(self.project.head()) && uuid(&selection["id"]).is_some()
                 {
                     let draft = ParameterDraft::new(selection, self.scroll.clone(), window, cx);
-                    if let Some(field) = field
-                    {
-                        draft.focus_field(field, window, cx);
-                    }
+                    draft.focus_field(field, window, cx);
                     parameters.draft = Some(draft);
                     self.scroll.set_offset(Default::default());
                     rules.error = None;
@@ -365,6 +380,13 @@ impl Workspace
                 cx.notify();
             }
         }
+    }
+
+    /// @brief 같은 위치에 다시 열린 다른 매개변수나 새 초안에 과거 클릭을 전달하지 않는다.
+    pub(super) fn accepts_parameter_draft(&self, command: Uuid) -> bool
+    {
+        self.target_band.as_ref().and_then(|band| band.constraints.as_ref()).and_then(|rules| rules.parameters.as_ref())
+            .and_then(|parameters| parameters.draft.as_ref()).is_some_and(|draft| draft.command == command)
     }
 
     pub(super) fn set_parameter_limit_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)

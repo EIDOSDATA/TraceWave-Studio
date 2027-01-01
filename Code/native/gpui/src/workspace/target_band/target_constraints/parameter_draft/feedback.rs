@@ -121,7 +121,7 @@ impl Issues
     pub(super) fn limit_alert(&self, index: usize, limit: &LimitDraft) -> Option<Stateful<Div>>
     {
         let error = self.numbers[index].as_ref().or(self.order.as_ref())?;
-        let title = format!("{} ({})", limit.title, limit.unit);
+        let title = limit.input_title();
         let guidance = self.order.as_ref().map(|_| ["상한 이하로 입력하십시오.", "하한 이상으로 입력하십시오."][index]);
         Some(alert(PREFIX, LIMITS[index], &title, error, guidance))
     }
