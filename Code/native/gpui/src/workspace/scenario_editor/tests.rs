@@ -49,10 +49,10 @@ fn matching_scenario_names_remain_distinct_in_the_list()
 {
     let (_folder, project) = example();
     let baseline = Baseline::read(&project).unwrap();
-    let title = |id| baseline.choices.iter().find(|choice| choice.id == id).unwrap().list_name();
-    assert_eq!(title(Some(FIRST)), format!("설치 시험 · {FIRST}"));
-    assert_eq!(title(Some(SECOND)), format!("설치 시험 · {SECOND}"));
-    assert_eq!(title(None), baseline.describe(None));
+    let title = |id, state: &str| baseline.choices.iter().find(|choice| choice.id == id).unwrap().list_caption(state);
+    assert_eq!(title(Some(FIRST), "저장됨"), format!("설치 시험 · 저장됨\n{FIRST}"));
+    assert_eq!(title(Some(SECOND), "후보 · 선택됨"), format!("설치 시험 · 후보 · 선택됨\n{SECOND}"));
+    assert_eq!(title(None, "활성"), format!("{} · 활성", baseline.describe(None)));
 }
 
 /// @brief 미리 본 후보의 ID·출처와 저장한 활성 상태가 섞이지 않는다.
@@ -79,6 +79,31 @@ fn selection_and_review_do_not_activate_the_candidate()
     assert!(review.apply(&mut project, chosen.id, "사유 변경").is_err());
     assert_eq!(project.head(), baseline.revision);
     assert_eq!(project.history_status().undo_count, 0);
+}
+
+/// @brief 선택·검토·닫기 확인의 접근성 요청을 구분하고, 같은 검토를 다시 적용해도 원래 영수증만 받는다.
+#[test]
+fn returning_to_review_expires_controls_without_reissuing_the_command()
+{
+    let (_folder, mut project) = example();
+    let baseline = Baseline::read(&project).unwrap();
+    let mut chosen = baseline.select(&project, Some(SECOND)).unwrap();
+    let initial = chosen.request;
+    assert!(chosen.selection_status().contains("6개가 미정"));
+    let review = baseline.review(&project, &chosen, REASON).unwrap();
+    chosen.expire_controls();
+    let preview = chosen.request;
+    assert_ne!(initial, preview);
+    chosen.expire_controls();
+    let confirmation = chosen.request;
+    chosen.expire_controls();
+    assert_ne!(chosen.request, preview);
+    assert_ne!(chosen.request, confirmation);
+    assert_eq!(chosen.id, Some(SECOND));
+    assert_eq!(project.head(), baseline.revision);
+    let revision = review.apply(&mut project, chosen.id, REASON).unwrap();
+    assert_eq!(review.apply(&mut project, chosen.id, REASON).unwrap(), revision);
+    assert_eq!(project.history_status().undo_count, 1);
 }
 
 /// @brief 기준 PCB 전환은 저장한 해석 입력과 과거 자료 출처를 다시 쓰지 않는다.

@@ -3,15 +3,6 @@
 use super::{Action, ScenarioEditor, Workspace, control, label, named_control_frame, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 
-/// @brief 일반 버튼의 이름에 선택 상태를 담고 UI 자동화 호출을 유지한다.
-pub(super) fn button(id: &'static str, title: &'static str, index: isize, action: Action, cx: &mut Context<Workspace>) -> Stateful<Div>
-{
-    control(id, title, index).on_click(cx.listener(move |workspace, _, window, cx|
-    {
-        workspace.scenario_action(action, window, cx);
-    }))
-}
-
 /// @brief 열별 최소 폭과 여백을 통일한다.
 pub(super) fn area() -> Div
 {
@@ -21,6 +12,20 @@ pub(super) fn area() -> Div
 
 impl ScenarioEditor
 {
+    /// @brief 같은 이름의 단추가 다시 보여도 해당 화면에서 발급한 요청만 받는다.
+    pub(super) fn button(&self, id: &'static str, title: &'static str, index: isize, action: Action,
+        cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
+        let request = self.selected.request;
+        control(id, title, index).on_click(cx.listener(move |workspace, _, window, cx|
+        {
+            if workspace.scenario_editor.as_ref().is_some_and(|editor| editor.selected.request == request)
+            {
+                workspace.scenario_action(action, window, cx);
+            }
+        }))
+    }
+
     /// @brief 저장한 환경과 적용한 환경을 구별하고 검토 전에는 실제 활성 표시를 유지한다.
     pub(in crate::workspace) fn render(&self, window: &mut Window, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
@@ -56,15 +61,16 @@ impl ScenarioEditor
         let (active, status) = match (self.applied, &self.review)
         {
             (Some(id), _) => (self.selected.id, format!("작업 개정 {id}에 활성화 · 미저장 · Ctrl+S 저장")),
-            (None, Some(_)) => (self.source.active, "전환 검토 완료 · 적용 전".to_owned()),
+            (None, Some(_)) => (self.source.active, "전환 검토 완료 · 적용 전 · 과거 해석과 측정 기록은 유지됩니다.".to_owned()),
             (None, None) if self.source.choices.len() == 1 =>
             {
                 (None, "설치 조건과 외부 물체를 지정하려면 먼저 설치 시나리오를 추가하십시오.".to_owned())
             }
+            (None, None) if self.selected.id != self.source.active => (self.source.active, self.selected.selection_status()),
             (None, None) => (self.source.active, "후보 선택으로는 활성 환경이 바뀌지 않습니다.".to_owned()),
         };
         let columns = div().w_full().flex().gap_3().items_start();
-        let choices = self.choices(cx);
+        let choices = self.choices(window, cx);
         let details = area().child(self.details());
         let history = area().child(self.origins());
         let contents = if window.viewport_size().width < px(1024.)
@@ -105,9 +111,9 @@ impl ScenarioEditor
             .child(div().id("scenario-discard-scroll").w_full().flex_1().min_h_0().overflow_y_scroll()
                 .child(area().child(label("scenario-leave-selection", selection))
                     .child(label("scenario-leave-reason", reason))))
-            .child(div().flex_none().flex().flex_wrap().gap_2()
-                .child(button("scenario-stay", "계속 편집", 1, Action::Stay, cx).track_focus(&self.stay_focus))
-                .child(button("scenario-discard", caption, 2, Action::Discard, cx)))
+            .child(div().id(format!("scenario-confirm-{}", self.selected.request)).flex_none().flex().flex_wrap().gap_2()
+                .child(self.button("scenario-stay", "계속 편집", 1, Action::Stay, cx).track_focus(&self.stay_focus))
+                .child(self.button("scenario-discard", caption, 2, Action::Discard, cx)))
     }
 
     /// @brief 제목과 대화상자 접근성 이름에 현재의 작업을 표시한다.
@@ -130,7 +136,8 @@ impl ScenarioEditor
         dialog.child(crate::heading("scenario-title", self.caption().into()))
             .child(label("scenario-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(label("scenario-active", format!("현재 활성  {}", self.source.describe(active))))
-            .child(div().id("scenario-scroll").w_full().min_h_0().flex_1().pr_2()
+            .child(div().id("scenario-scroll").accessibility_id("scenario-scroll")
+                .role(Role::Group).aria_label("설치 환경과 저장한 해석 입력").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(contents))
             .child(div().id("scenario-status").accessibility_id("scenario-status")
                 .role(Role::Status).aria_label(status.clone()).child(status))
@@ -140,7 +147,7 @@ impl ScenarioEditor
     }
 
     /// @brief 후보 선택과 변경 검토 화면은 같은 시나리오 ID 및 전환 사유를 사용한다.
-    fn choices(&self, cx: &mut Context<Workspace>) -> Div
+    fn choices(&self, window: &Window, cx: &mut Context<Workspace>) -> Div
     {
         if self.review.is_some()
         {
@@ -162,13 +169,17 @@ impl ScenarioEditor
                 (false, false) => "저장됨",
             };
             let title = format!("{} · {state}", item.description());
-            named_control_frame(format!("scenario-select-{key}"), title, index as isize + 1)
-                .child(format!("{} · {state}", item.list_name()))
+            let target = &self.choices_focus[index];
+            let row = named_control_frame(format!("scenario-select-{key}"), title, index as isize + 1)
+                .track_focus(&target.focus).w_full()
+                .child(item.list_caption(state))
                 .when(selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
                 .on_click(cx.listener(move |workspace, _, window, cx|
                 {
                     workspace.scenario_action(Action::Select(id), window, cx);
-                }))
+                }));
+            let reveal = if selected && self.conditions_focus.is_focused(window) { &self.returned_choice } else { target };
+            reveal.track(&self.scroll, row).w_full()
         });
         area().child(section_title("설치 환경"))
             .children(choices)
@@ -184,16 +195,15 @@ impl ScenarioEditor
     {
         let primary = match (self.applied, &self.review)
         {
-            (Some(_), _) => button("scenario-save", "시나리오 개정 저장", 21, Action::Save, cx),
-            (None, Some(_)) => button("scenario-apply", "검토한 환경 활성화", 21, Action::Apply, cx),
+            (Some(_), _) => self.button("scenario-save", "시나리오 개정 저장", 21, Action::Save, cx),
+            (None, Some(_)) => self.button("scenario-apply", "검토한 환경 활성화", 21, Action::Apply, cx),
             (None, None) if self.source.choices.len() == 1 =>
             {
-                button("scenario-new", "새 설치 시나리오", 21, Action::New, cx)
+                self.button("scenario-new", "새 설치 시나리오", 21, Action::New, cx)
             }
-            (None, None) => button("scenario-preview", "환경 전환 검토", 21, Action::Preview, cx),
+            (None, None) => self.button("scenario-preview", "환경 전환 검토", 21, Action::Preview, cx),
         };
-        // 기준 PCB를 거쳐 같은 후보를 다시 골라도 이전 조건 열기와 검토 단추는 만료한다.
-        let request = self.review.as_ref().map_or(self.selected.request, |review| review.command);
+        let request = self.selected.request;
         div().id(format!("scenario-actions-{request}")).w_full().flex().flex_wrap().gap_2()
             .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)))
             .when_some(self.installation_candidate().filter(|_| self.review.is_none()), |bar, id| bar
@@ -208,9 +218,9 @@ impl ScenarioEditor
                         }
                     }))))
             .when(self.source.choices.len() > 1 && self.review.is_none(), |bar| bar
-                .child(button("scenario-new", "새 설치 시나리오", 23, Action::New, cx)))
+                .child(self.button("scenario-new", "새 설치 시나리오", 23, Action::New, cx)))
             .when(self.review.is_some() && self.applied.is_none(), |bar| bar
-                .child(button("scenario-edit", "선택으로 돌아가기", 22, Action::Edit, cx)))
-            .child(button("scenario-close", "설계로 돌아가기", 24, Action::Close, cx))
+                .child(self.button("scenario-edit", "선택으로 돌아가기", 22, Action::Edit, cx)))
+            .child(self.button("scenario-close", "설계로 돌아가기", 24, Action::Close, cx))
     }
 }

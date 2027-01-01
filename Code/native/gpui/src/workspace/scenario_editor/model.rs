@@ -24,14 +24,15 @@ impl Choice
         }
     }
 
-    /// @brief 목록에서는 이름이 같은 후보에만 식별자를 덧붙여 상태를 한눈에 읽게 한다.
-    pub(super) fn list_name(&self) -> String
+    /// @brief 동명 후보의 긴 ID는 별도 줄에 표시해 좁은 창에서 선택 상태가 갈라지지 않게 한다.
+    pub(super) fn list_caption(&self, state: &str) -> String
     {
-        if self.repeated
+        let caption = format!("{} · {state}", self.name);
+        if self.repeated && let Some(id) = self.id
         {
-            return self.description();
+            return format!("{caption}\n{id}");
         }
-        self.name.clone()
+        caption
     }
 }
 
@@ -42,6 +43,28 @@ pub(super) struct Selection
     pub id: Option<Uuid>,
     pub report: Value,
     pub conditions: Option<Value>,
+}
+
+impl Selection
+{
+    /// @brief 편집·검토·닫기 확인을 오갈 때 이전 화면의 단추만 만료한다. 검토한 코어 명령은 그대로 둔다.
+    pub(super) fn expire_controls(&mut self)
+    {
+        self.request = Uuid::new_v4();
+    }
+
+    /// @brief 후보를 바꿔도 활성 환경과 설치 조건이 저절로 바뀌지 않음을 고정 영역에 알린다.
+    pub(super) fn selection_status(&self) -> String
+    {
+        match self.conditions.as_ref().and_then(|row| row["missing"].as_array())
+        {
+            Some(missing) if !missing.is_empty() =>
+            {
+                format!("선택한 후보의 설치 조건 {}개가 미정입니다. 활성 환경은 그대로입니다.", missing.len())
+            }
+            _ => "후보 선택으로는 활성 환경이 바뀌지 않습니다.".to_owned(),
+        }
+    }
 }
 
 /// @brief 저장 당시 활성 환경과 해석 조건 및 출처를 고정한다.
@@ -57,7 +80,7 @@ pub(super) struct Baseline
 pub(super) struct Review
 {
     revision: Uuid,
-    pub(super) command: Uuid,
+    command: Uuid,
     input: Value,
     pub selected: Option<Uuid>,
 }

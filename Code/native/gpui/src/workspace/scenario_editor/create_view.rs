@@ -1,7 +1,7 @@
 //! @brief 신규 환경의 입력·검토·확정 상태와 저장 당시 활성 환경, 기존 결과의 개정을 구분해 보여 준다.
 
 use super::draft::{Creation, Origin};
-use super::view::{area, button};
+use super::view::area;
 use super::{Action, ScenarioEditor, Workspace, label, section_title};
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, relative, rgb};
 
@@ -52,18 +52,18 @@ impl ScenarioEditor
         let (status, primary) = match (self.applied, &draft.checked)
         {
             (Some(revision), _) => (format!("작업 개정 {revision} · 미저장 · Ctrl+S 저장"),
-                button("scenario-save", "시나리오 개정 저장", 21, Action::Save, cx)),
+                self.button("scenario-save", "시나리오 개정 저장", 21, Action::Save, cx)),
             (None, Some(_)) => ("추가 검토 완료 · 적용 전 · 등록 ID는 적용할 때 정해집니다.".to_owned(),
-                button("scenario-new-apply", "검토한 후보 추가", 21, Action::Apply, cx)),
+                self.button("scenario-new-apply", "검토한 후보 추가", 21, Action::Apply, cx)),
             (None, None) => ("이름과 추가 사유를 입력하십시오. 현재 활성 환경은 유지됩니다.".to_owned(),
-                button("scenario-new-preview", "새 후보 검토", 21, Action::Preview, cx)),
+                self.button("scenario-new-preview", "새 후보 검토", 21, Action::Preview, cx)),
         };
         self.with_status(dialog, content, self.source.active, status)
-            .child(div().w_full().flex().flex_wrap().gap_2()
+            .child(div().id(format!("scenario-create-{}", self.selected.request)).w_full().flex().flex_wrap().gap_2()
                 .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)))
                 .when(draft.checked.is_some() && self.applied.is_none(), |bar| bar
-                    .child(button("scenario-new-edit", "입력으로 돌아가기", 22, Action::Edit, cx)))
+                    .child(self.button("scenario-new-edit", "입력으로 돌아가기", 22, Action::Edit, cx)))
                 .when(self.applied.is_none(), |bar| bar
-                    .child(button("scenario-close", "추가 취소", 23, Action::Close, cx))))
+                    .child(self.button("scenario-close", "추가 취소", 23, Action::Close, cx))))
     }
 }

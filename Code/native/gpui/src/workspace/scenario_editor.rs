@@ -60,6 +60,8 @@ pub(super) struct ScenarioEditor
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
     reason_target: Target,
+    choices_focus: Vec<Target>,
+    returned_choice: Target,
 }
 
 impl ScenarioEditor
@@ -104,6 +106,11 @@ impl ScenarioEditor
         let reason_target = Target::new(focus.clone(), window, cx);
         let action_focus = cx.focus_handle().tab_index(21).tab_stop(true);
         let conditions_focus = cx.focus_handle().tab_index(22).tab_stop(true);
+        let choices_focus = (0..source.choices.len()).map(|index|
+        {
+            Target::new(cx.focus_handle().tab_index(index as isize + 1).tab_stop(true), window, cx)
+        }).collect();
+        let returned_choice = Target::new(conditions_focus.clone(), window, cx);
         if candidate.is_some()
         {
             conditions_focus.focus(window, cx);
@@ -138,6 +145,8 @@ impl ScenarioEditor
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
             reason_target,
+            choices_focus,
+            returned_choice,
         })
     }
 
@@ -164,6 +173,7 @@ impl ScenarioEditor
         {
             return false;
         }
+        self.selected.expire_controls();
         self.closing = Some(closing);
         self.stay_focus.focus(window, cx);
         cx.notify();
@@ -287,6 +297,10 @@ impl Workspace
             _ =>
             {
                 editor.error = editor.edit(action, self, window, cx).err().map(|error| error.to_string());
+                if editor.error.is_none() && matches!(action, Action::New | Action::Preview | Action::Edit | Action::Apply | Action::Stay)
+                {
+                    editor.selected.expire_controls();
+                }
                 matches!(action, Action::Save) && editor.error.is_none() && editor.closing.is_none()
             }
         };
