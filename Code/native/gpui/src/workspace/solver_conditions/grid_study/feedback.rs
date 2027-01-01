@@ -21,6 +21,7 @@ pub(super) enum Target
 {
     Page,
     Level(usize),
+    Timeout,
     Recording(usize),
     Criterion { profile: usize, field: usize },
 }
@@ -66,6 +67,10 @@ impl Feedback
                 let settings = &current.specification["settings"];
                 if let Err(error) = DesktopStudyInput::validate_conditions(settings, current.timeout)
                 {
+                    if DesktopStudyInput::validate_case_timeout(current.timeout).is_err()
+                    {
+                        return Some(Issue::timeout());
+                    }
                     if let Some((index, text)) = recording::correction(&error, frequencies, Some(settings))
                     {
                         return Some(Issue { target: Target::Recording(index), text });
@@ -86,9 +91,21 @@ impl Feedback
 
 impl Issue
 {
+    /// @brief 숫자 형식과 허용 범위를 한 번에 알려 주고 내부 경로는 표시하지 않는다.
+    fn timeout() -> Self
+    {
+        let limit = DesktopStudyInput::MAX_CASE_TIMEOUT_SECONDS;
+        let text = format!("후보별 시간 한도는 0초보다 크고 {limit}초 이하인 숫자로 입력하세요.");
+        Self { target: Target::Timeout, text }
+    }
+
     /// @brief 검증에 사용한 필드 경로를 화면의 수준 번호로 바꾸고 숫자 형식과 감소 순서를 구별한다.
     fn from_input(error: &Error, frequencies: [&str; 3]) -> Self
     {
+        if let Error::FieldContext { path, .. } = error && *path == super::FIELD_NAMES[7].2
+        {
+            return Self::timeout();
+        }
         if let Some((profile, field, text)) = criteria::guidance(error)
         {
             return Self { target: Target::Criterion { profile, field }, text };

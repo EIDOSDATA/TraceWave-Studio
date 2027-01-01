@@ -69,13 +69,23 @@ pub(super) fn saved_condition(document: &Value, id: Uuid) -> Result<&Value>
 
 impl DesktopStudyInput
 {
-    /// @brief 작업을 만들지 않고 접수와 같은 순서로 후보 시간 한도와 방사·손실 입력을 확인한다.
-    pub fn validate_conditions(settings: &Value, timeout: f64) -> Result<()>
+    /// @brief 초안 교정과 실제 접수에서 같은 후보당 실행 상한을 사용한다.
+    pub const MAX_CASE_TIMEOUT_SECONDS: u64 = MAX_RUN_SECONDS;
+
+    /// @brief 시간 한도의 형식 교정과 별도로 유한한 양수와 실행 상한을 확인한다.
+    pub fn validate_case_timeout(timeout: f64) -> Result<()>
     {
-        if !timeout.is_finite() || timeout <= 0.0 || timeout > MAX_RUN_SECONDS as f64
+        if !timeout.is_finite() || timeout <= 0.0 || timeout > Self::MAX_CASE_TIMEOUT_SECONDS as f64
         {
             return Err(Error::Resource("후보별 시간 한도는 네이티브 실행 예산 이내여야 합니다."));
         }
+        Ok(())
+    }
+
+    /// @brief 작업을 만들지 않고 접수와 같은 순서로 후보 시간 한도와 방사·손실 입력을 확인한다.
+    pub fn validate_conditions(settings: &Value, timeout: f64) -> Result<()>
+    {
+        Self::validate_case_timeout(timeout)?;
         recording::validate(settings)
     }
 

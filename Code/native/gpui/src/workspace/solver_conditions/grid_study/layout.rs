@@ -32,6 +32,7 @@ impl GridStudy
         });
         let inline = problem.as_ref().filter(|issue| !saved && match (self.page, issue.target)
         {
+            (StudyPage::Setup, Target::Timeout) => true,
             (StudyPage::Setup, Target::Level(index)) => index < self.levels.len(),
             (StudyPage::Recording, Target::Recording(_)) => true,
             (StudyPage::Criteria, Target::Criterion { profile, .. }) => self.criteria.is_open(profile),
@@ -118,7 +119,8 @@ impl GridStudy
     {
         let study = text(&receipt["study_id"]);
         let snapshot = text(&receipt["snapshot"]["snapshot_id"]);
-        div().flex().flex_col().gap_3()
+        let target = &self.navigation.saved_action;
+        let confirmation = div().flex().flex_col().gap_3()
             .child(message("grid-study-saved", Role::Status, format!(
                 "연구 저장 완료 · 연구 {study} · 스냅샷 {snapshot}"))
                 .p_2().bg(rgb(0xe9f7f1)).text_color(rgb(0x105a43)))
@@ -129,8 +131,9 @@ impl GridStudy
                 {
                     view.open_study_progress(Some(id), window, cx);
                 });
-                body.child(div().flex().child(self.navigation.saved_action.track(open)))
-            })
+                body.child(div().flex().child(open.track_focus(&target.handle())))
+            });
+        target.track_trailing_preview(confirmation)
     }
 
     /// @brief 변경 전 계획과 현재 입력이 섞이지 않도록 상태에 맞는 안내만 노출한다.

@@ -61,7 +61,7 @@ fn budget_and_loss_blocking_precede_radiation()
     let values = ["3.2", "", "3.1"];
     let mut draft = Ok(input);
     let problem = Feedback::Input.current(Some(&draft), false, values).unwrap();
-    assert_eq!(problem.target, Target::Page);
+    assert_eq!(problem.target, Target::Timeout);
     assert!(problem.text.contains("시간 한도"));
     draft.as_mut().unwrap().timeout = 95.0;
     let loss = Feedback::Input.current(Some(&draft), false, values).unwrap();
@@ -85,5 +85,29 @@ fn conversion_errors_use_original_slot_and_units()
         let issue = Feedback::Input.current(Some(&value), false, ["", "", "가"]).unwrap();
         assert_eq!(issue.target, Target::Recording(index));
         assert!(issue.text.contains(hint) && !issue.text.contains("settings.") && !issue.text.contains('/'));
+    }
+}
+
+/// @brief 실행 한도 안쪽과 바깥을 절삭 없이 구별하고 다음 입력으로 넘어간 뒤에는 경고를 지운다.
+#[test]
+fn candidate_timeout_accepts_only_positive_values_through_the_execution_limit()
+{
+    let upper = DesktopStudyInput::MAX_CASE_TIMEOUT_SECONDS as f64;
+    let mut checked = recorded(json!([3.2e9]));
+    for timeout in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, 0.0, -1.0, upper + 0.01]
+    {
+        checked.timeout = timeout;
+        let draft = Ok(checked);
+        let issue = Feedback::Input.current(Some(&draft), false, ["3.2", "", ""]).unwrap();
+        assert_eq!(issue.target, Target::Timeout);
+        assert!(issue.text.contains(&format!("{upper}초")));
+        checked = draft.unwrap();
+    }
+    for timeout in [0.01, 95.0, upper]
+    {
+        checked.timeout = timeout;
+        let draft = Ok(checked);
+        assert!(Feedback::Input.current(Some(&draft), false, ["3.2", "", ""]).is_none());
+        checked = draft.unwrap();
     }
 }

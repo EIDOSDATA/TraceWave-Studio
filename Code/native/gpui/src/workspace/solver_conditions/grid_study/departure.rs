@@ -1,6 +1,7 @@
 //! @brief 저장되지 않은 연구를 닫거나 다른 입력의 연구로 바꾸기 전에 원래 편집값을 보존한다.
 
 use super::{Field, GridStudy, PlanStatus, Workspace, control, section_title};
+use uuid::Uuid;
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, rgb};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -15,6 +16,7 @@ pub(super) enum Action
 pub(super) struct Decision
 {
     action: Action,
+    request: Uuid,
     keep: FocusHandle,
     prior: Option<FocusHandle>,
 }
@@ -51,6 +53,7 @@ impl GridStudy
     pub(in crate::workspace) fn decision_panel(&self, cx: &mut Context<Workspace>) -> Option<Stateful<Div>>
     {
         let decision = self.decision.as_ref()?;
+        let request = decision.request;
         let discard = match decision.action
         {
             Action::Close => "초안 버리고 닫기",
@@ -66,16 +69,16 @@ impl GridStudy
             .child(section_title(title))
             .child(detail)
             .child("연구 이름과 격자 수준, 기록 및 판정 기준의 변경 내용은 초안을 버리면 사라집니다.")
-            .child(div().flex().flex_wrap().gap_2()
+            .child(div().id(format!("grid-study-decision-{request}")).flex().flex_wrap().gap_2()
                 .child(control("grid-study-keep", "입력 유지", 38).track_focus(&decision.keep)
-                    .on_click(cx.listener(|view, _, window, cx| view.resolve_study_departure(false, window, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.resolve_study_departure(request, false, window, cx))))
                 .child(control("grid-study-discard", discard, 39)
-                    .on_click(cx.listener(|view, _, window, cx| view.resolve_study_departure(true, window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
+                    .on_click(cx.listener(move |view, _, window, cx| view.resolve_study_departure(request, true, window, cx)))))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape"
                 {
-                    view.resolve_study_departure(false, window, cx);
+                    view.resolve_study_departure(request, false, window, cx);
                     cx.stop_propagation();
                 }
             }));
@@ -133,15 +136,16 @@ impl Workspace
         let prior = window.focused(cx);
         let keep = cx.focus_handle().tab_index(38).tab_stop(true);
         keep.focus(window, cx);
-        study.decision = Some(Decision { action, keep, prior });
+        study.decision = Some(Decision { action, request: Uuid::new_v4(), keep, prior });
         cx.notify();
         true
     }
 
     /// @brief 버리기를 선택했을 때만 초안을 내려놓고 보관했던 이동 경로를 실행한다.
-    fn resolve_study_departure(&mut self, discard: bool, window: &mut Window, cx: &mut Context<Self>)
+    fn resolve_study_departure(&mut self, request: Uuid, discard: bool, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(decision) = self.grid_study.as_mut().and_then(|study| study.decision.take()) else
+        let Some(decision) = self.grid_study.as_mut()
+            .and_then(|study| study.decision.take_if(|decision| decision.request == request)) else
         {
             return;
         };

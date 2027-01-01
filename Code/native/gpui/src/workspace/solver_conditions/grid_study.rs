@@ -5,7 +5,7 @@ use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription,
     Window, div, prelude::*};
 use serde_json::{Number, Value, json};
-use tracewave_core::{DesktopStudyPlan, Error, Result};
+use tracewave_core::{DesktopStudyInput, DesktopStudyPlan, Error, Result};
 use uuid::Uuid;
 
 mod criteria;
@@ -207,6 +207,10 @@ impl GridStudy
         self.recording.apply_to(&mut specification["settings"], cx)?;
         self.criteria.apply_to(&mut specification, cx)?;
         let timeout = self.number(7, cx)?.as_f64().ok_or(Error::Unit("후보별 시간 한도를 초로 입력하십시오."))?;
+        DesktopStudyInput::validate_case_timeout(timeout).map_err(|error| Error::FieldContext
+        {
+            path: FIELD_NAMES[7].2, cause: Box::new(error),
+        })?;
         Ok(StudyValues { specification, timeout })
     }
 

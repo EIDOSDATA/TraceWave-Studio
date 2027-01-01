@@ -58,7 +58,12 @@ impl GridStudy
             "성장 공기 격자 사용"
         };
         let toggle = command(control("grid-study-air-policy", policy, 59), cx, Workspace::toggle_study_air);
-        settings = settings.child(field_pair(&self.fields[4], &self.fields[7]))
+        let timeout = issue.filter(|problem| problem.target == Target::Timeout);
+        let air_and_time = div().flex().items_start().gap_2()
+            .child(div().flex_1().min_w_0().child(self.fields[4].render()))
+            .child(div().flex_1().min_w_0().child(self.fields[7].render())
+                .when_some(timeout, |row, problem| row.child(problem.alert())));
+        settings = settings.child(air_and_time)
             .child(field_pair(&self.fields[5], &self.fields[6]))
             .child(div().flex().child(toggle))
             .when(self.graded_air, |column|

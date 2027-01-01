@@ -36,7 +36,9 @@ fn range_and_other_fields_keep_their_own_guidance()
         cause: Box::new(Error::Unit("후보별 시간 한도")),
     };
     let issue = feedback.current(Some(&Err(other)), false, [""; 3]).unwrap();
-    assert_eq!(issue.target, Target::Page);
+    assert_eq!(issue.target, Target::Timeout);
+    assert!(issue.text.contains("0초보다 크고") && issue.text.contains("초 이하"));
+    assert!(!issue.text.contains("case_timeout_seconds") && !issue.text.contains("E_UNIT"));
     assert!(issue.text.contains("후보별 시간 한도"));
 }
 
