@@ -139,7 +139,7 @@ impl Manufacturing
     {
         if self.pending.as_ref().is_some_and(|pending| pending.limit.is_some())
         {
-            self.unit_focus.clone()
+            self.unit_focus.handle()
         }
         else
         {
@@ -179,7 +179,7 @@ impl Workspace
                 {
                     Some(view.selected.ok_or(Error::Conflict("편집할 제조 규칙을 선택하십시오."))?)
                 };
-                let fields = Value::Array(self.project.desktop_manufacturing_edit_fields(saved, record)?);
+                let fields = Value::Array(self.project.desktop_manufacturing_draft_fields(saved, record)?);
                 Ok::<_, Error>(Draft::new(record, &fields, self.scroll.clone(), window, cx))
             })();
             match result
@@ -203,8 +203,12 @@ impl Workspace
         {
             let result = (|| {
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("제조 규칙의 저장 개정이 없습니다."))?;
-                let (record, command, limit, (values, reason)) = if let Some(unit) = &view.unit
+                let (record, command, limit, (values, reason)) = if let Some(unit) = &mut view.unit
                 {
+                    if !unit.check_inputs(window, cx)
+                    {
+                        return Ok(None);
+                    }
                     (Some(unit.record), unit.command, Some(unit.key.clone()), unit.changes(cx)?)
                 }
                 else

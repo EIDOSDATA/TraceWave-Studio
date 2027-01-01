@@ -56,6 +56,17 @@ impl Project
     /// @brief 기존 제조 규칙 또는 새 규칙의 기본 입력 서술자를 조회한다.
     pub fn desktop_manufacturing_edit_fields(&self, expected: Uuid, record: Option<Uuid>) -> Result<Vec<Value>>
     {
+        self.manufacturing_fields(expected, record, false)
+    }
+
+    /// @brief 처음 열 때만 정확히 환산 가능한 표시값을 줄인다. 입력한 원문과 공개 서술자는 보존한다.
+    pub fn desktop_manufacturing_draft_fields(&self, expected: Uuid, record: Option<Uuid>) -> Result<Vec<Value>>
+    {
+        self.manufacturing_fields(expected, record, true)
+    }
+
+    fn manufacturing_fields(&self, expected: Uuid, record: Option<Uuid>, compact: bool) -> Result<Vec<Value>>
+    {
         self.check_rule_revision(expected)?;
         if self.saved_revision() != expected
         {
@@ -63,7 +74,13 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         let selection = json!({"section":"manufacturing_profile","record_id":record,"target_id":null,"parameter_id":null});
-        RuleView::new(&document, &selection, Section::Manufacturing)?.fields()
+        let view = RuleView::new(&document, &selection, Section::Manufacturing)?;
+        let mut fields = view.fields()?;
+        if compact && let Some(original) = view.original
+        {
+            super::quantity_input::compact_manufacturing_fields(&mut fields, original);
+        }
+        Ok(fields)
     }
 
     /// @brief 제조 규칙 변경에 기존 수량 검증, 영수증과 개정 이력을 사용한다.

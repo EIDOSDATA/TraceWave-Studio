@@ -56,7 +56,7 @@ impl Manufacturing
                     let verdict = check::verdict(Some(report), code, "미기록");
                     navigation_control(format!("manufacturing-extra-{code}"), &format!("{title} · {verdict}"),
                         89 + index as isize, key == code)
-                        .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_limit(code, window, cx)))
+                        .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_limit(code, None, window, cx)))
                 })))
             });
         let fields = &profile["fields"];

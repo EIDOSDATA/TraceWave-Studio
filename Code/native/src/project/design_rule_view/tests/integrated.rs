@@ -123,6 +123,14 @@ fn clearance_edit_keeps_source_and_replays_the_exact_request()
     let fields = project.desktop_manufacturing_edit_fields(revision, Some(id)).unwrap();
     let single = project.desktop_rule_quantity_fields(revision, input).unwrap();
     assert!(single.iter().any(|row| row["key"] == "minimum_clearance.value" && row["value"] == "250"));
+    let draft = project.desktop_manufacturing_draft_fields(revision, Some(id)).unwrap();
+    let mut expected = fields.clone();
+    let initial = expected.iter_mut().find(|row| row["key"] == "minimum_clearance.value").unwrap();
+    assert_eq!(initial["value"], "250.00000000000003");
+    initial["value"] = json!("250");
+    assert_eq!(draft, expected);
+    assert_eq!(project.desktop_manufacturing_draft_fields(revision, None).unwrap(),
+        project.desktop_manufacturing_edit_fields(revision, None).unwrap());
     assert_eq!(project.desktop_manufacturing_edit_fields(revision, Some(id)).unwrap(), fields);
     assert!(input.check_value("-1", "um").is_err());
     assert!(input.check_value("0.00", "um").is_ok());

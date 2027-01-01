@@ -2,7 +2,7 @@
 
 use super::{Workspace, control, field, label, project_choices, rows, section_title, source_status, text, uuid};
 use super::target_constraints::number;
-use crate::workspace::{named_control_frame, navigation_control};
+use crate::workspace::{FocusTarget, named_control_frame, navigation_control};
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -32,7 +32,8 @@ pub(super) struct Manufacturing
     back: FocusHandle,
     new_focus: FocusHandle,
     edit_focus: FocusHandle,
-    unit_focus: FocusHandle,
+    unit_focus: FocusTarget,
+    limit_focus: [FocusTarget; 6],
     draft: Option<Draft>,
     unit: Option<UnitDraft>,
     pending: Option<Applied>,
@@ -45,14 +46,15 @@ impl Manufacturing
 {
     /// @brief 연결 목표에서 진입하면 해당 제조 규칙의 검사 이력을 먼저 연다.
     fn new(project: &tracewave_core::Project, report: Value, preferred: Option<Uuid>, scroll: &ScrollHandle,
-        cx: &mut Context<Workspace>) -> Self
+        window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let records = rows(&report["records"]);
         let selected = preferred.filter(|id| records.iter().any(|row| uuid(&row["id"]) == Some(*id)))
             .or_else(|| records.first().and_then(|row| uuid(&row["id"])));
         Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
-            unit_focus: cx.focus_handle().tab_index(88).tab_stop(true),
+            unit_focus: FocusTarget::new(88, window, cx),
+            limit_focus: std::array::from_fn(|index| FocusTarget::new(82 + index as isize, window, cx)),
             draft: None, unit: None, pending: None, verification: Verification::new(project, selected, ScrollAnchor::for_handle(scroll.clone()), cx),
             issues: Issues::new(cx), error: None }
     }
@@ -135,9 +137,8 @@ impl Manufacturing
                     panel.when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel|
                     {
                         let key = limit.key.to_owned();
-                        panel.child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
-                            .track_focus(&self.unit_focus)
-                            .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx))))
+                        panel.child(self.unit_focus.track(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
+                            .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx)))))
                     })
                 }))
             .child(columns(["항목", "한계", "단위", "근거 상태", "현재 판정"]).px_2().bg(rgb(0xe3ebf4)))
@@ -153,10 +154,15 @@ impl Manufacturing
                 {
                     format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, verdict)
                 };
-                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption.clone(), 82 + index as isize)
+                let action = named_control_frame(format!("manufacturing-limit-{}", limit.key), caption.clone(), 82 + index as isize)
                     .when(active, |button| button.aria_label(format!("{caption} · 선택됨")).bg(rgb(0xdceaf8)))
                     .child(columns([limit.title, &limit.value, limit.unit, limit.source, verdict]))
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_limit(&key, window, cx)))
+                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_limit(&key, Some(index), window, cx)));
+                match self.limit_focus.get(index)
+                {
+                    Some(focus) => focus.track(action),
+                    None => div().child(action),
+                }
             }));
         let targets = rows(&record["targets"]);
         let details = div().min_w_0().flex().flex_col().gap_2().p_2()
@@ -279,7 +285,7 @@ impl Workspace
             {
                 Ok(report) =>
                 {
-                    let view = Manufacturing::new(&self.project, report, preferred, &self.scroll, cx);
+                    let view = Manufacturing::new(&self.project, report, preferred, &self.scroll, window, cx);
                     view.back.focus(window, cx);
                     band.manufacturing = Some(view);
                     band.edit_error = None;
@@ -327,14 +333,18 @@ impl Workspace
         }
     }
 
-    /// @brief 선택한 한계와 해당 검사 상세가 한 화면에 보이도록 검사 범위부터 표시한다.
-    fn select_manufacturing_limit(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 추가 검사와 달리 실제 한계 행은 창 크기에 관계없이 선택한 항목부터 드러낸다.
+    fn select_manufacturing_limit(&mut self, key: &str, position: Option<usize>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
             view.limit = Some(key.to_owned());
             view.issues.reset();
-            if view.verification.recorded(view.selected).is_some()
+            if let Some(focus) = position.and_then(|index| view.limit_focus.get(index))
+            {
+                focus.focus_after_layout(&self.scroll, window, cx);
+            }
+            else if view.verification.recorded(view.selected).is_some()
             {
                 view.verification.reveal(window, cx);
             }

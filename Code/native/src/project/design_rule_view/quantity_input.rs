@@ -4,6 +4,15 @@ use super::{BOARD_LIMITS, Error, MoveReceipt, Project, RULES, Result, RuleView, 
 
 mod precision;
 
+/// @brief 제조 규칙 전체 편집도 단일 수량을 열 때와 같은 SI 왕복 검사를 거친다.
+pub(super) fn compact_manufacturing_fields(fields: &mut [Value], record: &Value)
+{
+    for (key, _, _, _) in RULES
+    {
+        precision::compact_initial(fields, &format!("{key}."), &record["rules"][key]);
+    }
+}
+
 /// @brief 검사 경로가 가리키는 기존 제조 규칙 또는 기판 목표의 단일 수량이다.
 #[derive(Clone, Copy)]
 pub struct DesktopRuleInput
