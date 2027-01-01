@@ -64,6 +64,12 @@ impl View
         self.input_generation = Uuid::new_v4();
     }
 
+    /// @brief 회로 복사와 새 정의도 현재 선택 또는 단계에서 표시했던 명령만 허용한다.
+    pub(super) fn input_request(&self) -> Uuid
+    {
+        self.input_generation
+    }
+
     pub(super) fn has_load(&self) -> bool
     {
         self.load.is_some()
@@ -410,4 +416,18 @@ fn ri(row: &Value) -> String
 fn percent(value: &Value) -> String
 {
     value.as_f64().map_or_else(|| "미평가".to_owned(), |ratio| format!("{:.6}%",100.0*ratio))
+}
+
+/// @brief 회로 목록에서 같은 항목을 다시 골라도 이전 복사 요청으로 새 초안을 만들 수 없다.
+#[test]
+fn circuit_definition_request_expires_after_reselection()
+{
+    let mut coupling = View::default();
+    let before = coupling.input_request();
+    coupling.renew_input();
+    let selected = coupling.input_request();
+    assert_ne!(selected, before);
+    coupling.renew_input();
+    assert_ne!(coupling.input_request(), selected);
+    assert_ne!(coupling.input_request(), before);
 }

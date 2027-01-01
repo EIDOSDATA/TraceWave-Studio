@@ -2,7 +2,6 @@
 
 use super::{MatchingView, PAGE_SIZE, Source, Value, Workspace, array, command, control, number, samples, status};
 use super::super::single_table;
-use crate::result_view::measurement::editor::AnchoredControl;
 use crate::workspace::FocusTarget;
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window, div, prelude::*, rgb};
 use tracewave_core::Project;
@@ -13,7 +12,7 @@ const MAX_ENTRIES: usize = 32;
 pub(in crate::result_view::matching) struct Controls
 {
     scroll: ScrollHandle,
-    circuits: Vec<AnchoredControl>,
+    circuits: Vec<FocusTarget>,
     pub(super) loads: Vec<FocusTarget>,
     pub(super) check: FocusTarget,
     pub(super) recheck: FocusTarget,
@@ -26,7 +25,16 @@ impl Controls
     pub(in crate::result_view::matching) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let scroll = ScrollHandle::new();
-        let circuits = (0..MAX_ENTRIES).map(|index| AnchoredControl::new(100 + index as isize, &scroll, window, cx)).collect();
+        // 작은 창에서는 회로 목록이 작업 본문 첫 영역이다. 본문과 목록 안의 스크롤을 따로 맞춘다.
+        let circuits = (0..MAX_ENTRIES).map(|index| FocusTarget::in_area(100 + index as isize, window, cx, |view, window| {
+            if crate::result_view::workbench::side_widths(window.viewport_size().width).is_none()
+            {
+                let mut offset = view.scroll.offset();
+                offset.y = gpui::px(0.);
+                view.scroll.set_offset(offset);
+            }
+            view.results.as_ref().map_or(&view.scroll, |results| results.matching.list_scroll())
+        })).collect();
         let loads = (0..MAX_ENTRIES).map(|index| FocusTarget::new(53 + index as isize, window, cx)).collect();
         Self
         {
@@ -42,7 +50,7 @@ impl Controls
     {
         if let Some(target) = self.circuits.get(index)
         {
-            return button.track_focus(&target.focus).anchor_scroll(Some(target.anchor.clone()));
+            return target.track(button).w_full().flex_none().id(format!("matching-list-row-{index}"));
         }
         button
     }

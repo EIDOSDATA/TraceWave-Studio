@@ -23,7 +23,7 @@ impl Target
 
     pub(super) fn current(self, draft: &Draft) -> bool
     {
-        self.matches(draft.command, draft.elements.get(self.index).map(|row| row.position))
+        self.matches(draft.requests.controls, draft.elements.get(self.index).map(|row| row.position))
     }
 }
 
@@ -47,7 +47,7 @@ impl Draft
     /// @brief 확인을 기다리는 동안 원래 화면에서 지연된 명령은 실행하지 않는다.
     pub(super) fn active(&self, command: Uuid) -> bool
     {
-        self.command == command && self.confirmation.is_none()
+        self.requests.controls == command && self.confirmation.is_none()
     }
 }
 
@@ -74,13 +74,14 @@ impl Confirmation
             .on_click(cx.listener(move |view, _, window, cx| answer(view, token, false, window, cx)));
         let confirm = control("matching-discard-confirm", action, 52)
             .on_click(cx.listener(move |view, _, window, cx| answer(view, token, true, window, cx)));
-        div().w_full().flex().flex_col().gap_2().p_2()
+        // 한 화면에 맞는 확인문은 응답 단추와 함께, 긴 문구는 기본 응답 단추부터 드러낸다.
+        self.keep.track_trailing_preview(div().w_full().flex().flex_col().gap_2().p_2()
             .child(section_title("회로 편집 확인"))
             .child(status("matching-discard-message", self.message.clone()).role(Role::Alert)
                 .aria_label(self.message.clone()).p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x744300)))
             // 앞선 삭제 확인의 접근성 요청이 다음 확인 단추로 이어지지 않게 한다.
             .child(div().id(format!("matching-confirm-{token}")).flex().flex_wrap().gap_2()
-                .child(self.keep.track(keep)).child(self.confirm.track(confirm)))
+                .child(keep.track_focus(&self.keep.handle())).child(self.confirm.track(confirm))))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape"
@@ -164,6 +165,7 @@ fn answer(workspace: &mut Workspace, token: Uuid, discard: bool, window: &mut Wi
             {
                 return Some(draft.title.handle(cx));
             }
+            draft.requests.renew();
             if !confirmed
             {
                 return Some(draft.elements[target.index].controls[10].handle());
@@ -172,8 +174,9 @@ fn answer(workspace: &mut Workspace, token: Uuid, discard: bool, window: &mut Wi
             draft.review = None;
             matching.notice = None;
             let next = target.index.min(draft.elements.len().saturating_sub(1));
-            return Some(draft.elements.get(next).map_or_else(|| draft.check.focus.clone(), |row| row.value.handle(cx)));
+            return Some(draft.elements.get(next).map_or_else(|| draft.check.handle(), |row| row.value.handle(cx)));
         }
+        draft.requests.renew();
         if !confirmed
         {
             return Some(draft.cancel.handle());
@@ -189,6 +192,24 @@ fn answer(workspace: &mut Workspace, token: Uuid, discard: bool, window: &mut Wi
 mod tests
 {
     use super::{Target, Uuid};
+
+    /// @brief 같은 소자와 검토 결과를 되돌려도 확인 전 초점과 실행 대상을 재사용하지 않는다.
+    #[test]
+    fn returning_to_a_draft_renews_controls_and_preserves_the_publish_command()
+    {
+        let mut requests = super::super::Requests::new();
+        let command = requests.command;
+        let current = |command| Target { command, index: 1, position: 1 };
+        let original = current(requests.controls);
+        assert!(original.matches(requests.controls, Some(1)));
+        requests.renew();
+        let reviewed = current(requests.controls);
+        assert!(!original.matches(requests.controls, Some(1)));
+        requests.renew();
+        assert!(!reviewed.matches(requests.controls, Some(1)));
+        assert!(!original.matches(requests.controls, Some(1)));
+        assert_eq!(requests.command, command);
+    }
 
     /// @brief 삭제로 당겨진 소자는 사라진 소자의 번호로 안내하지 않는다.
     #[test]

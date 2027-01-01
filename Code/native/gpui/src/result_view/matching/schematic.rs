@@ -64,7 +64,7 @@ fn cell(element: &Value, index: usize, scope: &str) -> gpui::Stateful<Div>
         0x20344c
     };
     div().id(id.clone()).accessibility_id(id).role(Role::Image).aria_label(caption.clone()).aria_value(caption)
-        .min_w_0().flex().flex_col().text_size(px(12.)).text_center()
+        .min_w_0().flex().flex_col().text_size(gpui::rems(0.75)).text_center()
         .text_color(rgb(ink))
         .child(div().w_full().truncate().child(format!("{} · {name}", index + 1)))
         .child(div().w_full().h(px(74.)).child(canvas(|_, _, _| {}, move |bounds, _, window, _|

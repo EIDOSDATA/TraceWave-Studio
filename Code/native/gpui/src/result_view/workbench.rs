@@ -21,7 +21,7 @@ pub(super) fn command_group(detail: &Value, context: &str) -> String
 }
 
 /// @brief 차트 영역이 좁아지면 원본과 속성을 본문 위아래에 이어 놓는다.
-fn side_widths(width: Pixels) -> Option<(Pixels, Pixels)>
+pub(super) fn side_widths(width: Pixels) -> Option<(Pixels, Pixels)>
 {
     if width >= px(1180.)
     {

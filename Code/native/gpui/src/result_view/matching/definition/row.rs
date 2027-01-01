@@ -67,6 +67,7 @@ impl Element
                     if row.original[field] != choice
                     {
                         row.original[field] = json!(choice);
+                        draft.requests.renew();
                         draft.review = None;
                         view.matching.notice = None;
                     }

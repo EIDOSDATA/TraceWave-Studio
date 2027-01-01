@@ -32,6 +32,7 @@ pub(super) struct MatchingView
     page: Page,
     notice: Option<(String, bool)>,
     new_focus: FocusTarget,
+    copy_focus: FocusTarget,
     setup_focus: FocusTarget,
     load_focus: FocusTarget,
     load_page_focus: FocusTarget,
@@ -54,6 +55,7 @@ impl MatchingView
             page: Page::Setup,
             notice: None,
             new_focus: FocusTarget::new(40, window, cx),
+            copy_focus: FocusTarget::new(41, window, cx),
             setup_focus: FocusTarget::new(42, window, cx),
             load_focus: FocusTarget::new(43, window, cx),
             result_focus: FocusTarget::new(44, window, cx),
@@ -253,12 +255,13 @@ impl MatchingView
             Page::Setup => (),
         }
         let selected = self.selected();
-        panel.child(div().flex().flex_wrap().gap_2()
+        let request = self.coupling.input_request();
+        panel.child(div().id(format!("matching-start-{request}")).flex().flex_wrap().gap_2()
             .when(!self.has_draft(), |toolbar| toolbar.child(self.new_focus.track(control("matching-new", "새 회로", 40)
-                .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, false, window, cx))))))
+                .on_click(cx.listener(move |workspace, _, window, cx| definition::begin(workspace, request, false, window, cx))))))
             .when(selected.is_some() && !self.has_draft(), |toolbar| toolbar.child(
-                control("matching-copy", "선택 회로에서 새 정의", 41)
-                    .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, true, window, cx))),
+                self.copy_focus.track_section(control("matching-copy", "선택 회로에서 새 정의", 41)
+                    .on_click(cx.listener(move |workspace, _, window, cx| definition::begin(workspace, request, true, window, cx)))),
             )))
             .when(selected.is_none(), |panel|
             {

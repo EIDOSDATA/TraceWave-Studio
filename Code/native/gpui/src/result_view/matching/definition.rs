@@ -6,7 +6,7 @@ use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 use super::{array, connection_name, state_name, status, summary};
-use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
+use crate::result_view::measurement::editor::{Input, Review, focus, reveal_focus};
 use crate::workspace::{FocusTarget, Workspace, control, section_title};
 
 mod discard;
@@ -15,13 +15,37 @@ mod live;
 mod row;
 
 const ELEMENT_LIMIT: usize = 16;
+const ELEMENTS_TAB: isize = 100;
+const REVIEW_TAB: isize = ELEMENTS_TAB + 1;
+const APPLY_TAB: isize = REVIEW_TAB + 1;
+const CANCEL_TAB: isize = APPLY_TAB + 1;
 const CONNECTIONS: &[&str] = &["series", "shunt"];
 const STATES: &[&str] = &["connected", "open", "short", "dnp"];
+
+/// @brief 화면에 다시 표시한 요청과 검토한 회로를 한 번 게시하는 명령을 구분한다.
+struct Requests
+{
+    command: Uuid,
+    controls: Uuid,
+}
+
+impl Requests
+{
+    fn new() -> Self
+    {
+        Self { command: Uuid::new_v4(), controls: Uuid::new_v4() }
+    }
+
+    fn renew(&mut self)
+    {
+        self.controls = Uuid::new_v4();
+    }
+}
 
 pub(super) struct Draft
 {
     revision: Uuid,
-    command: Uuid,
+    requests: Requests,
     original: Value,
     title: Input,
     definition_name: Input,
@@ -32,9 +56,11 @@ pub(super) struct Draft
     _changes: [Subscription; 4],
     initial: Option<Value>,
     confirmation: Option<discard::Confirmation>,
+    add: [FocusTarget; 3],
+    jump: [FocusTarget; ELEMENT_LIMIT],
     cancel: FocusTarget,
-    check: AnchoredControl,
-    apply: AnchoredControl,
+    check: FocusTarget,
+    apply: FocusTarget,
     review: Option<Review>,
 }
 
@@ -87,11 +113,13 @@ impl Draft
         let changes = [&title, &definition_name, &input_plane, &load_plane].map(|item| item.observe_change(cx, live::changed));
         let mut draft = Self
         {
-            revision: project.head(), command: Uuid::new_v4(), original, title, definition_name,
+            revision: project.head(), requests: Requests::new(), original, title, definition_name,
             input_plane, load_plane, elements, next_position, _changes: changes,
-            initial: None, confirmation: None, cancel: FocusTarget::new(9002, window, cx),
-            check: AnchoredControl::new(9000, scroll, window, cx),
-            apply: AnchoredControl::new(9001, scroll, window, cx), review: None,
+            add: std::array::from_fn(|index| FocusTarget::new(60 + index as isize, window, cx)),
+            jump: std::array::from_fn(|index| FocusTarget::new(65 + index as isize, window, cx)),
+            initial: None, confirmation: None, cancel: FocusTarget::new(CANCEL_TAB, window, cx),
+            check: FocusTarget::new(REVIEW_TAB, window, cx),
+            apply: FocusTarget::new(APPLY_TAB, window, cx), review: None,
         };
         draft.initial = draft.snapshot(cx);
         draft
@@ -126,9 +154,11 @@ impl Draft
         {
             return dialog.render(cx);
         }
-        let command = self.command;
+        let command = self.requests.controls;
         let review_hash = self.review.as_ref().and_then(|review| review.candidate["review_hash"].as_str()).map(str::to_owned);
-        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("회로 구성 · 새 정의"))
+        div().w_full().min_w_0().child(div().id(format!("matching-form-{command}"))
+            .tab_group().tab_index(51).tab_stop(false)
+            .w_full().min_w_0().flex().flex_col().gap_2().child(section_title("회로 구성 · 새 정의"))
             .child(self.preview(cx))
             .child(div().flex().gap_2().child(self.title.render()).child(self.definition_name.render()))
             .child(div().flex().gap_2().child(self.input_plane.render()).child(self.load_plane.render()))
@@ -136,23 +166,25 @@ impl Draft
                 .children([("matching-add-r","저항 추가","R"),("matching-add-l","인덕터 추가","L"),
                     ("matching-add-c","커패시터 추가","C")].into_iter().enumerate().map(|(index,(id,label,kind))|
                     {
-                        control(id,label,60 + index as isize)
-                            .on_click(cx.listener(move |workspace, _, window, cx| add(workspace, command, kind, window, cx)))
+                        self.add[index].track(control(id,label,60 + index as isize)
+                            .on_click(cx.listener(move |workspace, _, window, cx| add(workspace, command, kind, window, cx))))
                     }))))
-            .children(self.elements.iter().enumerate().map(|(index,element)| element.render(index, command, cx)))
+            // 소자를 지웠다가 추가해도 고정 번호에 따른 행 순서는 이 그룹 안에서만 사용한다.
+            .when(!self.elements.is_empty(), |panel| panel.child(div().id("matching-rows")
+                .tab_group().tab_index(ELEMENTS_TAB).tab_stop(false)
+                .w_full().min_w_0().flex().flex_col().gap_2()
+                .children(self.elements.iter().enumerate().map(|(index,element)| element.render(index, command, cx)))))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("matching-review","회로 정의 검토",9000).track_focus(&self.check.focus)
-                    .anchor_scroll(Some(self.check.anchor.clone()))
-                    .on_click(cx.listener(move |workspace, _, window, cx| review(workspace, command, window, cx))))
+                .child(self.check.track_section(control("matching-review","회로 정의 검토",REVIEW_TAB)
+                    .on_click(cx.listener(move |workspace, _, window, cx| review(workspace, command, window, cx)))))
                 .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |line| line.child(
-                    control("matching-apply","검토한 회로 적용",9001).track_focus(&self.apply.focus)
-                        .anchor_scroll(Some(self.apply.anchor.clone()))
+                    self.apply.track_section(control("matching-apply","검토한 회로 적용",APPLY_TAB)
                         .on_click(cx.listener(move |workspace, _, window, cx|
                         {
                             apply(workspace, command, review_hash.as_deref(), window, cx);
-                        })),
+                        }))),
                 ))
-                .child(self.cancel.track(control("matching-cancel", "회로 작성 취소", 9002)
+                .child(self.cancel.track(control("matching-cancel", "회로 작성 취소", CANCEL_TAB)
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
                         discard::request(workspace, command, None, window, cx);
@@ -160,7 +192,7 @@ impl Draft
             .when_some(self.review.as_ref().filter(|review| review.candidate["can_apply"] == true), |panel, review|
             {
                 panel.child(section_title("회로 정의 후보")).child(summary(&review.candidate["circuit_display"]))
-            })
+            }))
     }
 }
 
@@ -202,13 +234,13 @@ impl Element
     }
 }
 
-pub(super) fn begin(workspace: &mut Workspace, copy: bool, window: &mut Window, cx: &mut Context<Workspace>)
+pub(super) fn begin(workspace: &mut Workspace, request: Uuid, copy: bool, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view, project|
     {
         let matching = &mut view.matching;
-        if matching.has_draft()
+        if matching.page != super::Page::Setup || matching.has_draft() || matching.coupling.input_request() != request
         {
             return None;
         }
@@ -223,6 +255,7 @@ pub(super) fn begin(workspace: &mut Workspace, copy: bool, window: &mut Window, 
         let draft = Draft::open(template,project,&scroll,window,cx);
         let handle = draft.title.handle(cx);
         reveal_focus(handle.clone(),draft.title.anchor.clone(),window,cx);
+        matching.coupling.renew_input();
         matching.draft = Some(draft);
         matching.notice = None;
         Some(handle)
@@ -250,6 +283,7 @@ fn add(workspace: &mut Workspace, command: Uuid, kind: &'static str, window: &mu
         let form = Element::from(source,"",position,&scroll,window,cx);
         let handle = form.value.handle(cx);
         reveal_focus(handle.clone(),form.value.anchor.clone(),window,cx);
+        draft.requests.renew();
         draft.elements.push(form);
         draft.review = None;
         view.matching.notice = None;
@@ -281,6 +315,7 @@ fn change_unit(workspace: &mut Workspace, target: discard::Target, unit: &'stati
                     text.clone(),101 + 16 * position as isize,&scroll,window,cx);
                 row._changes[1] = row.value.observe_change(cx, live::changed);
                 row.displayed = value["quantity"].clone();
+                draft.requests.renew();
                 draft.review = None;
                 row.initial_text = text;
                 row.refresh_rejection(project, draft.revision, cx);
@@ -316,6 +351,7 @@ fn review(workspace: &mut Workspace, command: Uuid, window: &mut Window, cx: &mu
             matching.notice = Some(("한글 조합을 마친 뒤 다시 시도하십시오.".into(), true));
             return None;
         }
+        draft.requests.renew();
         draft.review = None;
         matching.notice = None;
         let outcome = draft.request(cx).and_then(|input|
@@ -334,9 +370,7 @@ fn review(workspace: &mut Workspace, command: Uuid, window: &mut Window, cx: &mu
                 return Ok(None);
             }
             draft.review = Some(Review {input,candidate});
-            let handle = draft.apply.focus.clone();
-            reveal_focus(handle.clone(), draft.apply.anchor.clone(), window, cx);
-            Ok(Some(handle))
+            Ok(Some(draft.apply.handle()))
         });
         match outcome
         {
@@ -373,7 +407,7 @@ fn apply(workspace: &mut Workspace, command: Uuid, review_hash: Option<&str>, wi
                 return Err(Error::Conflict("검토 후 회로 입력이 바뀌었습니다. 다시 검토하십시오."));
             }
             let hash = reviewed.candidate["review_hash"].as_str().ok_or(Error::Conflict("적용할 회로 검토 해시가 없습니다."))?;
-            project.apply_circuit_definition_review(&input,hash,draft.command)
+            project.apply_circuit_definition_review(&input,hash,draft.requests.command)
         });
         match published
         {
@@ -388,9 +422,7 @@ fn apply(workspace: &mut Workspace, command: Uuid, review_hash: Option<&str>, wi
             Err(error) =>
             {
                 matching.notice = Some((crate::core_display::error(&error), true));
-                let handle = draft.check.focus.clone();
-                reveal_focus(handle.clone(),draft.check.anchor.clone(),window,cx);
-                Some(handle)
+                Some(draft.check.handle())
             }
         }
     }).flatten();

@@ -33,15 +33,15 @@ impl Draft
             let id = format!("matching-jump-{}", row.position);
             let title = format!("{} · {}", index + 1, row.original["kind"].as_str().unwrap_or_default());
             let focus = row.value.handle(cx);
-            let target = super::discard::Target { command: self.command, index, position: row.position };
+            let target = super::discard::Target { command: self.requests.controls, index, position: row.position };
             let name = row.name.value(cx).unwrap_or("입력 조합 중");
             let button = crate::workspace::named_control(id, title, 65 + index as isize)
                 .aria_label(format!("순서 {} · {name} 값으로 이동", index + 1));
-            command(button, cx, move |view, _|
+            self.jump[index].track_section(command(button, cx, move |view, _|
             {
                 let draft = view.matching.draft.as_ref()?;
                 (draft.active(target.command) && target.current(draft)).then(|| focus.clone())
-            })
+            }))
         });
         let incomplete = parts.iter().filter(|part|
         {
@@ -82,6 +82,7 @@ pub(super) fn changed(workspace: &mut Workspace, cx: &mut Context<Workspace>)
         if !draft.composing(cx)
             && draft.review.as_ref().is_some_and(|review| draft.request(cx).ok().as_ref() != Some(&review.input))
         {
+            draft.requests.renew();
             draft.review = None;
             matching.notice = Some((Error::Conflict("회로 입력이 달라졌습니다. 다시 검토하십시오.").to_string(), true));
         }

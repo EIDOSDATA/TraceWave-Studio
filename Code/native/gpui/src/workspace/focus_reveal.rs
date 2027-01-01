@@ -21,7 +21,7 @@ impl FocusTarget
     }
 
     /// @brief 초점을 받은 시점의 배치에서 실제로 대상을 담고 있는 스크롤 영역을 선택한다.
-    pub(super) fn in_area(order: isize, window: &mut Window, cx: &mut Context<Workspace>,
+    pub(crate) fn in_area(order: isize, window: &mut Window, cx: &mut Context<Workspace>,
         area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
     {
         let handle = cx.focus_handle().tab_index(order).tab_stop(true);
