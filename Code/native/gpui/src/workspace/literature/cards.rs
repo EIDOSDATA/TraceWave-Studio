@@ -87,7 +87,7 @@ impl LiteratureView
     }
 
     /// @brief 검색 결과의 순서와 별개로 원래 카드 식별자를 유지한다.
-    pub(super) fn render_cards(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_cards(&self, compact: bool, cx: &mut Context<Workspace>) -> Div
     {
         let cards = rows(&self.context["cards"]);
         let filtered = navigation::matching(cards, self.search.read(cx).value());
@@ -130,7 +130,9 @@ impl LiteratureView
                 }));
             list = list.child(self.card_list.choices[index].track(button));
         }
-        let mut detail = div().flex().flex_col().gap_2().min_w_0().flex_1();
+        let mut panel = div().flex().flex_col().flex_1().min_w_0().min_h_0().gap_1();
+        let mut detail = div().flex().flex_col().gap_2().min_w_0()
+            .when(compact, |body| body.gap_1());
         if visible
         {
             let card = self.card();
@@ -148,21 +150,43 @@ impl LiteratureView
             {
                 "원문의 부분 기하"
             };
-            detail = detail.child(section_title(super::captions::title(card).to_owned())
-                .accessibility_id("literature-card-title").bg(rgb(0xe8eff7)).text_color(rgb(0x20344c)).p_2())
+            let title = section_title(super::captions::title(card).to_owned())
+                .accessibility_id("literature-card-title").bg(rgb(0xe8eff7)).text_color(rgb(0x20344c)).p_2()
+                .when(compact, |title| title.py_1().text_base());
+            let heading = if self.details
+            {
+                detail = detail.child(title);
+                section_title("출처 상세와 채택 이력 · PgUp / PgDn")
+                    .accessibility_id("literature-source-heading").p_1().text_base()
+            }
+            else
+            {
+                title
+            };
+            panel = panel.child(heading.track_focus(&self.source_focus)
+                .border_1().border_color(rgb(0xd5deea)).focus(|style| style.border_color(rgb(0x1464ce)))
+                .on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx|
+                {
+                    if let Some(view) = &workspace.literature
+                        && view.source_focus.is_focused(window) && !event.keystroke.modifiers.modified()
+                        && crate::list_navigation::scroll_detail(&view.card_scroll, &event.keystroke.key)
+                    {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                })));
+            detail = detail
                 .child(label("literature-scope", super::captions::scope(card).to_owned()))
                 .child(label("literature-source", format!("{} · {}", string(&card["source"]["source_id"]), super::captions::locator(locator))))
                 .child(label("literature-method", format!("{method} · 해석 미수행 · 수렴 미확립 · 실측 미검증")))
                 .children(rows(&evidence["source_conflicts"]).iter().enumerate().map(|(i, conflict)|
                 {
                     label(format!("literature-conflict-{i}"), format!("원문 불일치 · {}", super::captions::note(string(conflict))))
-                        .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x85400d))
+                        .p_2().when(compact, |item| item.p_1()).bg(rgb(0xfff6e8)).text_color(rgb(0x85400d))
                 }));
             if self.details
             {
-                detail = detail.child(section_title("출처 상세와 채택 이력")
-                    .accessibility_id("literature-source-heading").track_focus(&self.source_focus)
-                    .border_1().border_color(rgb(0xd5deea)).p_1().focus(|style| style.border_color(rgb(0x1464ce))))
+                detail = detail
                     .children(references(card, &self.context).into_iter().enumerate().map(|(index, text)|
                     {
                         label(format!("literature-reference-{index}"), text)
@@ -170,7 +194,7 @@ impl LiteratureView
             }
             else
             {
-                detail = detail.child(reference::original(card));
+                detail = detail.child(reference::original(card, compact));
             }
         }
         else
@@ -239,9 +263,10 @@ impl LiteratureView
                     .aria_label("문헌 카드와 미적용 입력").w(relative(0.34)).min_w(px(215.)).overflow_y_scroll()
                     .track_scroll(&self.card_list.scroll).on_key_down(cx.listener(Workspace::navigate_cards))
                     .child(list))
-                .child(div().id("literature-card-detail").accessibility_id("literature-card-detail").role(Role::Group)
-                    .aria_label("선택한 카드의 원문과 지원 범위").min_w_0().flex_1().overflow_y_scroll()
-                    .track_scroll(&self.card_scroll).child(detail)))
+                .child(panel.child(div().id("literature-card-detail").accessibility_id("literature-card-detail")
+                    .role(Role::Group).aria_label("선택한 카드의 원문과 지원 범위")
+                    .min_h_0().min_w_0().flex_1().overflow_y_scroll()
+                    .track_scroll(&self.card_scroll).child(detail))))
             .child(self.card_notice())
             .child(actions.child(control("literature-close", "설계로 돌아가기", 51)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))

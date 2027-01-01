@@ -265,7 +265,7 @@ impl LiteratureView
     }
 
     /// @brief 선택한 카드에만 속하는 명시 치수와 초기식 선택지를 렌더링한다.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, compact: bool, cx: &mut Context<Workspace>) -> Div
     {
         if self.closing.is_some()
         {
@@ -290,7 +290,7 @@ impl LiteratureView
         }
         if !self.editing
         {
-            return self.render_cards(cx);
+            return self.render_cards(compact, cx);
         }
         self.render_inputs(cx)
     }

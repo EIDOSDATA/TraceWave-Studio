@@ -75,7 +75,7 @@ fn paint(shapes: &[[f64; 4]], bounds: Bounds<Pixels>, window: &mut Window)
 }
 
 /// @brief 참조 그림과 원문 수량을 한 묶음으로 표시하고 도체 원문이 없으면 기존 입력 안내를 사용한다.
-pub(super) fn original(card: &Value) -> Div
+pub(super) fn original(card: &Value, compact: bool) -> Div
 {
     let values = dimensions(card);
     let mut notes = div().flex().flex_col().flex_1().min_w_0().gap_1()
@@ -98,13 +98,14 @@ pub(super) fn original(card: &Value) -> Div
     let title = format!("{name} · 원문 도체 {count}개");
     let figure = div().id("literature-reference-sketch").accessibility_id("literature-reference-sketch")
         .role(Role::Image).aria_label(format!("{title} · {}", values.join(" · ")))
-        .w_full().h(px(212.)).bg(rgb(0xf4f8fc)).border_1().border_color(rgb(0xd5deea))
+        .w_full().h(px(if compact { 129. } else { 212. }))
+        .bg(rgb(0xf4f8fc)).border_1().border_color(rgb(0xd5deea))
         .child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&shapes, bounds, window)).size_full());
     div().w_full().flex().flex_wrap().gap_2()
-        .child(div().flex_1().min_w(px(160.)).flex().flex_col().gap_1()
+        .child(div().flex_1().min_w(px(if compact { 136. } else { 160. })).flex().flex_col().gap_1()
             .child(label("literature-reference-title", title)).child(figure)
             .child(label("literature-reference-scope", "격자 1 mm · 기판·접지·포트 배치 전".into())))
-        .child(notes.min_w(px(179.)))
+        .child(notes.min_w(px(if compact { 162. } else { 179. })))
 }
 
 #[cfg(test)]

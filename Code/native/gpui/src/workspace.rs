@@ -984,7 +984,9 @@ impl Render for Workspace
         }
         if let Some(literature) = &self.literature
         {
-            return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.surface(cx));
+            let compact = viewport.height < window.rem_size() * 48. || viewport.width < window.rem_size() * 55.;
+            return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0()
+                .child(literature.surface(compact, cx));
         }
         if let Some(editor) = self.results.as_deref().and_then(|view| view.field_registration(viewport.width, cx))
         {

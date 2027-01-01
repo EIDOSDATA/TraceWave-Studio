@@ -168,20 +168,4 @@ impl Studio
     }
 }
 
-/// @brief 복구 비교와 영수증 표에서 초점을 유지하며 위아래가 겹치도록 한 쪽씩 이동한다.
-pub(super) fn scroll_report(scroll: &gpui::ScrollHandle, key: &str) -> bool
-{
-    let mut offset = scroll.offset();
-    let step = scroll.bounds().size.height * 0.85;
-    let end = -scroll.max_offset().y;
-    offset.y = match key
-    {
-        "pageup" => (offset.y + step).min(px(0.)),
-        "pagedown" => (offset.y - step).max(end),
-        "home" => px(0.),
-        "end" => end,
-        _ => return false,
-    };
-    scroll.set_offset(offset);
-    true
-}
+pub(super) use crate::list_navigation::scroll_detail as scroll_report;

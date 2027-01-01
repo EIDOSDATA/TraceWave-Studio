@@ -83,7 +83,7 @@ impl LiteratureView
     }
 
     /// @brief 편집기, 검토와 확인 창에서 Esc 입력을 개별 단계로 처리한다.
-    pub(in crate::workspace) fn surface(&self, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::workspace) fn surface(&self, compact: bool, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_col().flex_1().min_h_0()
             .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
@@ -101,7 +101,7 @@ impl LiteratureView
                     }
                 }
             }))
-            .child(self.render(cx))
+            .child(self.render(compact, cx))
     }
 }
 
