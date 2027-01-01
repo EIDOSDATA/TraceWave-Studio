@@ -20,6 +20,8 @@ struct QuantityDraft
     unchanged_value: String,
     unit: String,
     input: Entity<Note>,
+    anchor: ScrollAnchor,
+    _scroll_focus: Subscription,
 }
 
 impl QuantityDraft
@@ -68,8 +70,8 @@ enum BandFields
         frequencies: [QuantityDraft; 3],
         samples: SampleDraft,
         sources: Vec<String>,
-        anchors: [ScrollAnchor; 3],
-        _scroll_focus: [Subscription; 3],
+        anchors: [ScrollAnchor; 2],
+        _scroll_focus: [Subscription; 2],
     },
 }
 
@@ -82,12 +84,14 @@ pub(super) struct BandDraft
     fields: BandFields,
     return_focus: FocusHandle,
     reason: Entity<Note>,
+    pub(super) rejected: Option<FocusHandle>,
     reason_scroll: Option<(ScrollAnchor, Subscription)>,
 }
 
 impl BandDraft
 {
-    fn quantities(fields: &Value, cx: &mut Context<Workspace>) -> [QuantityDraft; 3]
+    /// @brief 작은 창에서 줄이 바뀌어도 오류가 난 주파수의 값과 단위로 함께 돌아간다.
+    fn quantities(fields: &Value, scroll: &gpui::ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> [QuantityDraft; 3]
     {
         std::array::from_fn(|index| {
             let (key, title) = FREQUENCIES[index];
@@ -95,7 +99,13 @@ impl BandDraft
             let unit = text(field(fields, &format!("{key}.unit"))).to_owned();
             let input = cx.new(|cx| Note::new(format!("target-draft-{key}"), title, cx)
                 .with_tab_index(110 + (index as isize * 5)).with_value(initial.clone()));
-            QuantityDraft { unchanged_value: initial.clone(), initial, original_unit: unit.clone(), unit, input }
+            let anchor = ScrollAnchor::for_handle(scroll.clone());
+            let subscription = scroll_focus(&input.read(cx).focus.clone(), &anchor, window, cx);
+            QuantityDraft
+            {
+                unchanged_value: initial.clone(), initial, original_unit: unit.clone(), unit,
+                input, anchor, _scroll_focus: subscription,
+            }
         })
     }
 
@@ -110,17 +120,16 @@ impl BandDraft
         let name = cx.new(|cx| Note::new("target-draft-name", "목표 이름", cx).with_tab_index(109).with_value(original_name));
         name.read(cx).focus.clone().focus(window, cx);
         let sources = rows(field(fields, "source_refs")).iter().filter_map(|value| value.as_str().map(str::to_owned)).collect();
-        let frequencies = Self::quantities(fields, cx);
+        let frequencies = Self::quantities(fields, &scroll, window, cx);
         let samples = SampleDraft::new(fields, maximum, scroll.clone(), window, cx);
         let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
         let anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
         let scroll_focus = [
-            scroll_focus(&frequencies[0].input.read(cx).focus.clone(), &anchors[0], window, cx),
-            scroll_focus(samples.first_choice(), &anchors[1], window, cx),
-            scroll_focus(&reason.read(cx).focus.clone(), &anchors[2], window, cx),
+            scroll_focus(samples.first_choice(), &anchors[0], window, cx),
+            scroll_focus(&reason.read(cx).focus.clone(), &anchors[1], window, cx),
         ];
         let fields = BandFields::NewTarget { name, frequencies, samples, sources, anchors, _scroll_focus: scroll_focus };
-        Self { target: None, preset: preset.map(str::to_owned), expected, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll: None }
+        Self { target: None, preset: preset.map(str::to_owned), expected, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll: None, rejected: None }
     }
 
     pub(super) fn samples_mut(&mut self) -> Option<&mut SampleDraft>
@@ -170,10 +179,11 @@ impl BandDraft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let mut alert = diagnostics::DraftAlert { rejected: self.rejected.as_ref(), banner: error.map(diagnostics::alert) };
         let fields = match &self.fields
         {
-            BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, cx),
-            BandFields::Samples(samples) => samples.render(cx),
+            BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, &mut alert, cx),
+            BandFields::Samples(samples) => samples.render(&mut alert, cx),
             BandFields::Criteria(criteria) => criteria.render(cx),
             BandFields::Conditions(conditions) => conditions.render(cx),
             BandFields::Observation(observation) => observation.render(cx),
@@ -191,8 +201,8 @@ impl BandDraft
                     .when(!sources.is_empty(), |panel| panel.child(section_title("프리셋 출처"))
                         .children(sources.iter().enumerate().map(|(index, value)|
                             label(format!("target-new-source-{index}"), value.clone()))))
-                    .child(Self::render_quantities(frequencies, cx).id("target-new-quantities").anchor_scroll(Some(anchors[0].clone())))
-                    .child(samples.render(cx).id("target-new-samples").anchor_scroll(Some(anchors[1].clone())))
+                    .child(Self::render_quantities(frequencies, &mut alert, cx).id("target-new-quantities"))
+                    .child(samples.render(&mut alert, cx).id("target-new-samples").anchor_scroll(Some(anchors[0].clone())))
             }
         };
         let action = match &self.fields
@@ -207,7 +217,7 @@ impl BandDraft
         };
         let anchor = match &self.fields
         {
-            BandFields::NewTarget { anchors, .. } => Some(anchors[2].clone()),
+            BandFields::NewTarget { anchors, .. } => Some(anchors[1].clone()),
             BandFields::Criteria(criteria) => Some(criteria.actions_anchor.clone()),
             BandFields::Conditions(conditions) => Some(conditions.actions_anchor.clone()),
             BandFields::Observation(observation) => Some(observation.actions_anchor.clone()),
@@ -215,7 +225,7 @@ impl BandDraft
         };
         let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
             .child(self.reason.clone())
-            .when_some(error, |panel, error| panel.child(diagnostics::alert(error)))
+            .children(alert.banner)
             .child(div().flex().gap_2()
                 .child(control("target-draft-apply", action, 171)
                     .on_click(cx.listener(|view, _, window, cx|
@@ -227,14 +237,18 @@ impl BandDraft
         div().w_full().flex().flex_col().gap_2().child(fields).child(actions)
     }
 
-    fn render_quantities(frequencies: &[QuantityDraft; 3], cx: &mut Context<Workspace>) -> Div
+    fn render_quantities(
+        frequencies: &[QuantityDraft; 3], alert: &mut diagnostics::DraftAlert<'_>, cx: &mut Context<Workspace>,
+    ) -> Div
     {
         div().w_full().flex().flex_col().gap_2().child(section_title("주파수 초안"))
             .child(div().flex().flex_wrap().gap_2().children(frequencies.iter().enumerate().map(|(index, draft)| {
                 let (key, title) = FREQUENCIES[index];
                 div().id(format!("target-draft-group-{key}")).role(Role::Group).aria_label(title)
+                    .anchor_scroll(Some(draft.anchor.clone()))
                     .flex_1().min_w(px(220.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
                     .child(draft.input.clone())
+                    .children(alert.take_for(&draft.input.read(cx).focus))
                     .child(div().flex().flex_wrap().gap_1().children(UNITS.into_iter().enumerate().map(|(position, display)| {
                         let unit = display.0;
                         let active = draft.unit == unit;
@@ -253,6 +267,11 @@ impl BandDraft
                                 .border_color(rgb(0x1464ce)).bg(rgb(0xdceaf8)))
                             .on_click(cx.listener(move |view, _, _, cx| view.set_target_unit(index, display, cx)))
                     })))
+                    .when(!draft.initial.is_empty() && draft.unit != draft.original_unit, |row|
+                    {
+                        row.child(label(format!("target-draft-{key}-converted"), format!("기존 {} {} = {} {}",
+                            draft.initial, draft.original_unit, draft.unchanged_value, draft.unit)))
+                    })
             })))
             .child(label("target-band-draft-hint", "숫자를 바꾸면 선택한 단위로 적용합니다. 단위만 바꾸면 현재 물리량을 유지합니다.".to_owned()))
     }
@@ -402,7 +421,7 @@ impl Workspace
         {
             BandEdit::Frequencies =>
             {
-                let frequencies = BandDraft::quantities(fields, cx);
+                let frequencies = BandDraft::quantities(fields, &self.scroll, window, cx);
                 frequencies[0].input.read(cx).focus.clone().focus(window, cx);
                 (BandFields::Frequencies(frequencies), band.edit_focus.clone())
             }
@@ -457,7 +476,7 @@ impl Workspace
         };
         band.draft = Some(BandDraft
         {
-            target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll,
+            target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll, rejected: None,
         });
         band.edit_error = None;
         cx.notify();
@@ -473,7 +492,18 @@ impl Workspace
                 {
                     BandFields::Frequencies(frequencies) | BandFields::NewTarget { frequencies, .. } =>
                     {
-                        band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
+                        let field = &mut frequencies[index];
+                        let same_unit = field.unit == display.0;
+                        if let Err(error) = field.select_unit(display, cx)
+                        {
+                            draft.rejected = Some(field.input.read(cx).focus.clone());
+                            band.edit_error = Some(error.to_string());
+                        }
+                        else if !same_unit && draft.rejected.as_ref() == Some(&field.input.read(cx).focus)
+                        {
+                            draft.rejected = None;
+                            band.edit_error = None;
+                        }
                         cx.notify();
                     }
                     BandFields::Samples(_) | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
@@ -530,6 +560,7 @@ impl Workspace
                 {
                     focus.focus(window, cx);
                 }
+                draft.rejected = correction.clone();
                 band.edit_error = Some(message);
                 correction
             }

@@ -1,7 +1,7 @@
 //! @brief 등간격 수와 명시 표본 초안을 한 번의 Rust 목표 편집으로 전달한다.
 
-use super::{Workspace, control, field, label, rows, section_title};
-use crate::{note::Note, workspace::scroll_focus};
+use super::{Workspace, control, edit::diagnostics::DraftAlert, field, label, rows, section_title};
+use crate::{note::Note, workspace::{scroll_focus, scroll_focus_if}};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
@@ -50,12 +50,13 @@ pub(super) struct SampleDraft
     scroll: gpui::ScrollHandle,
     count_anchor: ScrollAnchor,
     entry_anchor: ScrollAnchor,
-    _scroll_focus: [Subscription; 2],
+    pages_anchor: ScrollAnchor,
+    _scroll_focus: [Subscription; 4],
 }
 
 impl SampleDraft
 {
-    /// @brief 표본 수와 선택한 행의 입력란에 각각 초점 복귀용 스크롤 위치를 연결한다.
+    /// @brief 표본 수와 선택한 행의 입력란, 쪽 이동 단추에 초점 복귀용 스크롤 위치를 연결한다.
     pub(super) fn new(
         fields: &Value, maximum: usize, scroll: gpui::ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>,
     ) -> Self
@@ -70,11 +71,16 @@ impl SampleDraft
         let entry = cx.new(|cx| Note::new("target-samples-entry", "선택한 표본의 값과 단위", cx).with_tab_index(153));
         let count_anchor = ScrollAnchor::for_handle(scroll.clone());
         let entry_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let pages_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let previous = cx.focus_handle().tab_index(150).tab_stop(true);
+        let next = cx.focus_handle().tab_index(151).tab_stop(true);
         let count_focus = count.read(cx).focus.clone();
         let entry_focus = entry.read(cx).focus.clone();
         let subscriptions = [
             scroll_focus(&count_focus, &count_anchor, window, cx),
             scroll_focus(&entry_focus, &entry_anchor, window, cx),
+            scroll_focus_if(&previous, &pages_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&next, &pages_anchor, Window::last_input_was_keyboard, window, cx),
         ];
         Self
         {
@@ -83,6 +89,7 @@ impl SampleDraft
             entry,
             count_anchor,
             entry_anchor,
+            pages_anchor,
             _scroll_focus: subscriptions,
             initial_count,
             lines: initial_lines.clone(),
@@ -92,8 +99,8 @@ impl SampleDraft
                 cx.focus_handle().tab_index(130).tab_stop(true),
                 cx.focus_handle().tab_index(131).tab_stop(true),
             ],
-            previous: cx.focus_handle().tab_index(150).tab_stop(true),
-            next: cx.focus_handle().tab_index(151).tab_stop(true),
+            previous,
+            next,
             add: cx.focus_handle().tab_index(154).tab_stop(true),
             scroll,
         }
@@ -159,7 +166,7 @@ impl SampleDraft
         self.kinds[index].focus(window, cx);
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, alert: &mut DraftAlert<'_>, cx: &mut Context<Workspace>) -> Div
     {
         let chooser = div().id("target-sample-kind").accessibility_id("target-sample-kind")
             .role(Role::Group).aria_label("표본 방식").flex().flex_wrap().gap_2()
@@ -183,9 +190,10 @@ impl SampleDraft
         match self.kind
         {
             Kind::Linear => panel.child(div().id("target-samples-count-anchor")
-                .anchor_scroll(Some(self.count_anchor.clone())).child(self.count.clone())).child(label("target-samples-count-help",
-                format!("대역 양끝을 포함해 2~{}개를 입력하십시오.", self.maximum))),
-            Kind::Explicit => panel.child(self.render_explicit(cx)),
+                .anchor_scroll(Some(self.count_anchor.clone())).flex().flex_col().gap_2()
+                .child(self.count.clone()).children(alert.take_for(&self.count.read(cx).focus)))
+                .child(label("target-samples-count-help", format!("대역 양끝을 포함해 2~{}개를 입력하십시오.", self.maximum))),
+            Kind::Explicit => panel.child(self.render_explicit(alert.take_for(&self.entry.read(cx).focus), cx)),
         }
     }
 
@@ -248,6 +256,10 @@ impl SampleDraft
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Workspace>) -> Result<()>
     {
+        if self.kind != Kind::Explicit || index >= self.lines.len()
+        {
+            return Ok(());
+        }
         self.store_selection(cx)?;
         self.edit_row(index, window, cx);
         Ok(())
@@ -284,20 +296,20 @@ impl SampleDraft
         review::page_start(self.lines.len().saturating_sub(1))
     }
 
+    /// @brief 같은 쪽 단추를 다시 눌러도 새 목록 아래에서 초점과 단추가 함께 보이게 한다.
     fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>) -> Result<()>
     {
+        let Some((offset, use_previous)) = review::turn_page(self.offset, self.lines.len(), backwards) else
+        {
+            return Ok(());
+        };
         self.store_selection(cx)?;
         self.selected = None;
-        let last = self.last_offset();
-        self.offset = if backwards { self.offset.saturating_sub(EDIT_PAGE_ROWS) } else { (self.offset + EDIT_PAGE_ROWS).min(last) };
-        if self.offset == 0
-        {
-            self.next.focus(window, cx);
-        }
-        else if self.offset == last
-        {
-            self.previous.focus(window, cx);
-        }
+        self.offset = offset;
+        let focus = if use_previous { &self.previous } else { &self.next };
+        focus.focus(window, cx);
+        self.pages_anchor.scroll_to(window, cx);
+        window.on_next_frame(|window, _| window.refresh());
         Ok(())
     }
 
@@ -336,17 +348,60 @@ impl SampleDraft
     }
 }
 
+/// @brief 선택한 행과 페이지는 진단의 근거가 아니다. 표본 방식이나 행 수가 바뀐 경우만 표본 진단을 해제한다.
+fn retain_diagnostic(from_samples: bool, before: (Kind, usize), after: (Kind, usize)) -> bool
+{
+    !from_samples || before == after
+}
+
 impl Workspace
 {
     fn change_samples(&mut self, action: impl FnOnce(&mut SampleDraft, &mut Context<Self>) -> Result<()>, cx: &mut Context<Self>)
     {
         if let Some(band) = &mut self.target_band
         {
-            if let Some(samples) = band.draft.as_mut().and_then(super::BandDraft::samples_mut)
+            let Some(draft) = &mut band.draft else
             {
-                band.edit_error = action(samples, cx).err().map(|error| error.to_string());
+                return;
+            };
+            let rejected = draft.rejected.clone();
+            if let Some(samples) = draft.samples_mut()
+            {
+                let from_samples = rejected.as_ref().is_some_and(|focus|
+                {
+                    focus == &samples.entry.read(cx).focus || focus == &samples.count.read(cx).focus
+                });
+                let before = (samples.kind, samples.lines.len());
+                if let Err(error) = action(samples, cx)
+                {
+                    draft.rejected = Some(samples.review_focus(cx));
+                    band.edit_error = Some(error.to_string());
+                }
+                else if !retain_diagnostic(from_samples, before, (samples.kind, samples.lines.len()))
+                {
+                    draft.rejected = None;
+                    band.edit_error = None;
+                }
                 cx.notify();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Kind, retain_diagnostic};
+
+    /// @brief 표본 40개의 행과 쪽을 옮겨도 같은 오류를 유지하고 순번이 달라지면 다시 검토한다.
+    #[test]
+    fn row_and_page_changes_preserve_the_rejected_sample()
+    {
+        let original = (Kind::Explicit, 40);
+        assert!(retain_diagnostic(true, original, (Kind::Explicit, 40)));
+        assert!(!retain_diagnostic(true, original, (Kind::Explicit, 39)));
+        assert!(!retain_diagnostic(true, original, (Kind::Explicit, 41)));
+        assert!(!retain_diagnostic(true, original, (Kind::Linear, 40)));
+        assert!(retain_diagnostic(false, original, (Kind::Linear, 40)));
     }
 }

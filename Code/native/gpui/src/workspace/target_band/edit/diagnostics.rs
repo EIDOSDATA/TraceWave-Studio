@@ -5,6 +5,25 @@ use super::{BandDraft, BandFields, Error, FREQUENCIES, Workspace};
 use super::super::criteria::METRICS;
 use gpui::{Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, rgb};
 
+/// @brief 적용 시 지목한 입력 옆에서 한 번만 표시하고, 그 외 진단은 적용 단추에 둔다.
+pub(in crate::workspace::target_band) struct DraftAlert<'a>
+{
+    pub(super) rejected: Option<&'a FocusHandle>,
+    pub(super) banner: Option<Stateful<Div>>,
+}
+
+impl DraftAlert<'_>
+{
+    pub(in crate::workspace::target_band) fn take_for(&mut self, input: &FocusHandle) -> Option<Stateful<Div>>
+    {
+        if self.rejected == Some(input)
+        {
+            return self.banner.take();
+        }
+        None
+    }
+}
+
 /// @brief 입력 오류는 해결 문구를 먼저 표시하고 원본 진단은 접근성 이름과 도구 설명에 유지한다.
 pub(super) fn alert(error: &str) -> Stateful<Div>
 {
@@ -163,6 +182,19 @@ mod tests
         assert_eq!(super::field_message(error, "sampling.explicit", None), error);
         let range = "E_SCHEMA 기준 주파수는 목표 대역 안에 있어야 합니다.";
         assert_eq!(super::field_message(range, "band.reference.value", None), range);
+    }
+
+    /// @brief BLE 표본의 허용 단위와 GNSS 기준 주파수의 대역 오류는 다른 수정 안내를 쓴다.
+    #[test]
+    fn wrong_sample_unit_and_out_of_band_reference_keep_their_own_hints()
+    {
+        let units = "E_UNIT 명시 표본은 Hz/kHz/MHz/GHz 단위를 사용하십시오.";
+        assert_eq!(super::field_message(units, "sampling.explicit", Some(1)),
+            "E_UNIT 명시 표본 2번 · 숫자 뒤에 Hz, kHz, MHz, GHz 중 하나를 입력하십시오.");
+        let range = "E_SCHEMA 기준 주파수는 목표 대역 안에 있어야 합니다.";
+        assert_eq!(super::field_message(range, "band.reference.value", None), range);
+        assert_eq!(frequency_index("band.reference.unit"), Some(2));
+        assert_eq!(frequency_index("sampling.explicit"), None);
     }
 
     /// @brief 별도 입력인 표본 개수나 관측 주파수를 대역 주파수로 처리하지 않는다.

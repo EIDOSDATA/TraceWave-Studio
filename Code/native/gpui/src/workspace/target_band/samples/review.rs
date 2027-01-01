@@ -8,6 +8,19 @@ pub(super) fn page_start(index: usize) -> usize
     index / EDIT_PAGE_ROWS * EDIT_PAGE_ROWS
 }
 
+/// @brief 쪽 이동 후에는 같은 방향을 유지하고, 첫 쪽과 끝 쪽에서는 남은 단추를 선택한다.
+pub(super) fn turn_page(offset: usize, count: usize, backwards: bool) -> Option<(usize, bool)>
+{
+    let last = page_start(count.saturating_sub(1));
+    let next = if backwards { offset.saturating_sub(EDIT_PAGE_ROWS) } else { offset.saturating_add(EDIT_PAGE_ROWS) };
+    if next == offset || next > last || offset > last
+    {
+        return None;
+    }
+    let use_previous = next == last || (backwards && next > 0);
+    Some((next, use_previous))
+}
+
 /// @brief 선택한 행의 최신 입력을 포함하고 제출본에서만 각 행 양끝의 공백을 제거한다.
 pub(super) fn submitted_lines<'a>(lines: &'a [String], current: Option<(usize, &'a str)>) -> Vec<&'a str>
 {
@@ -25,7 +38,22 @@ pub(super) fn submitted_lines<'a>(lines: &'a [String], current: Option<(usize, &
 #[cfg(test)]
 mod tests
 {
-    use super::{page_start, submitted_lines};
+    use super::{page_start, submitted_lines, turn_page};
+
+    /// @brief 40개 표본의 중간 쪽과 마지막 쪽에 한 행만 남은 경우에도 초점을 잃지 않는다.
+    #[test]
+    fn page_turn_keeps_focus_on_a_visible_direction()
+    {
+        assert_eq!(turn_page(0, 40, false), Some((8, false)));
+        assert_eq!(turn_page(16, 40, true), Some((8, true)));
+        assert_eq!(turn_page(8, 40, true), Some((0, false)));
+        assert_eq!(turn_page(24, 40, false), Some((32, true)));
+        assert_eq!(turn_page(0, 9, false), Some((8, true)));
+        assert_eq!(turn_page(8, 9, true), Some((0, false)));
+        assert_eq!(turn_page(0, 0, false), None);
+        assert_eq!(turn_page(0, 8, true), None);
+        assert_eq!(turn_page(8, 9, false), None);
+    }
 
     /// @brief 페이지 경계 앞뒤의 표본을 열 때 원래 행이 속한 페이지를 선택한다.
     #[test]

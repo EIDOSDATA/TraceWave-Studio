@@ -54,10 +54,6 @@ impl Workspace
         {
             return;
         }
-        if let Err(error) = samples.select(next, window, cx)
-        {
-            band.edit_error = Some(error.to_string());
-        }
-        cx.notify();
+        self.change_samples(|samples, cx| samples.select(next, window, cx), cx);
     }
 }

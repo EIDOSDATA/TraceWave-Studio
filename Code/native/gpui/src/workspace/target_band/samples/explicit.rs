@@ -15,7 +15,7 @@ fn columns(number: String, value: String) -> Div
 impl SampleDraft
 {
     /// @brief 세로 방향키와 같은 순서로 표본을 한 행씩 표시한다.
-    fn sample_list(&self, cx: &mut Context<Workspace>) -> Div
+    fn sample_list(&self, alert: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>) -> Div
     {
         let end = (self.offset + EDIT_PAGE_ROWS).min(self.lines.len());
         let first = if end == 0 { 0 } else { self.offset + 1 };
@@ -45,19 +45,23 @@ impl SampleDraft
                     view.change_samples(|samples, cx| samples.select(index, window, cx), cx)
                 }))
         });
-        let pages = div().flex().flex_wrap().gap_2()
+        let pages = div().id("target-samples-pages").anchor_scroll(Some(self.pages_anchor.clone()))
+            .flex().flex_wrap().gap_2()
             .when(self.offset > 0, |row| row.child(control("target-samples-previous", "이전 표본", 150)
                 .track_focus(&self.previous)
+                .focus(|style| style.border_color(rgb(0x0b2545)).underline())
                 .on_click(cx.listener(|view, _, window, cx|
                 {
                     view.change_samples(|samples, cx| samples.page(true, window, cx), cx)
                 }))))
             .when(end < self.lines.len(), |row| row.child(control("target-samples-next", "다음 표본", 151)
                 .track_focus(&self.next)
+                .focus(|style| style.border_color(rgb(0x0b2545)).underline())
                 .on_click(cx.listener(|view, _, window, cx|
                 {
                     view.change_samples(|samples, cx| samples.page(false, window, cx), cx)
-                }))));
+                }))))
+            .children(alert.map(|banner| banner.w_full()));
         div().min_w_0().flex_basis(rems(18.)).flex_grow(1.).flex().flex_col().gap_1()
             .child(label("target-samples-summary", format!("명시 표본 {first}~{end}번 · 총 {}개", self.lines.len())))
             .child(columns("번호".to_owned(), "주파수와 단위".to_owned()).px_2().py_1().bg(rgb(0xe4ebf3)).text_sm())
@@ -67,7 +71,7 @@ impl SampleDraft
     }
 
     /// @brief 행 추가나 삭제 후에도 비교값이 편집 시작 시점의 같은 순번임을 명시한다.
-    fn sample_editor(&self, cx: &mut Context<Workspace>) -> Div
+    fn sample_editor(&self, alert: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>) -> Div
     {
         let actions = div().flex().flex_wrap().gap_2()
             .when(self.lines.len() < self.maximum, |row| row.child(control("target-samples-add", "표본 추가", 154)
@@ -92,6 +96,7 @@ impl SampleDraft
                     .anchor_scroll(Some(self.entry_anchor.clone())).flex().flex_col().gap_2()
                     .on_key_down(cx.listener(Workspace::navigate_sample))
                     .child(self.entry.clone())
+                    .children(alert)
                     .child(label("target-samples-initial", format!("편집 시작 시 {}번 · {initial}", index + 1)))
                     .child(label("target-samples-keys", format!(
                         "↑ ↓ 한 행 이동 · Page Up, Page Down {EDIT_PAGE_ROWS}행 이동"
@@ -107,10 +112,12 @@ impl SampleDraft
     }
 
     /// @brief 번호와 현재 입력을 한 화면에서 비교하고 창이 좁아지면 입력란을 목록 아래에 둔다.
-    pub(super) fn render_explicit(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_explicit(&self, alert: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>) -> Div
     {
+        // 쪽을 넘겨 입력란이 닫혔을 때도 초점이 있는 쪽 단추와 오류를 함께 표시한다.
+        let (pages, input) = if self.selected.is_some() { (None, alert) } else { (alert, None) };
         div().w_full().flex().flex_wrap().gap_3().items_start()
-            .child(self.sample_list(cx))
-            .child(self.sample_editor(cx))
+            .child(self.sample_list(pages, cx))
+            .child(self.sample_editor(input, cx))
     }
 }
