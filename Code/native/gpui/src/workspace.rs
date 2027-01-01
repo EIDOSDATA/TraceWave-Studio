@@ -1096,10 +1096,11 @@ impl Render for Workspace
                     workspace.save_solver_conditions(window, cx);
                 }
             }));
+            let stacked = viewport.width < px(890.);
             let (contents, inspector, actions) = if self.pane == Pane::SolverReview
             {
                 let (body, inspector) = conditions.render_solver_review(
-                    &self.title, saved_is_current, self.solver_execution.as_ref(), window, cx,
+                    &self.title, saved_is_current, self.solver_execution.as_ref(), stacked, window, cx,
                 );
                 (view.child(body), inspector, None)
             }
@@ -1108,7 +1109,7 @@ impl Render for Workspace
                 let (body, inspector, actions) = conditions.render(saved_is_current, self.solver_execution.as_ref(), window, cx);
                 (view.child(body), inspector, actions)
             };
-            let contents = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
+            let contents = self.review_layout(contents, inspector, compact, stacked, cx);
             let contents = if let Some(actions) = actions
             {
                 div().id("solver-conditions-editor").flex().flex_col().flex_1().min_h_0().w_full()

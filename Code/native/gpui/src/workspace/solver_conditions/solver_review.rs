@@ -11,6 +11,9 @@ mod gap;
 mod loss;
 mod navigation;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct InputReview
 {
     page: ReviewPage,
@@ -22,6 +25,7 @@ pub(super) struct InputReview
     ports: FocusTarget,
     report: FocusTarget,
     materials: FocusTarget,
+    physical: FocusTarget,
     loss: FocusTarget,
     plot: FocusTarget,
     gaps: Vec<FocusTarget>,
@@ -40,6 +44,12 @@ enum ReviewPage
 
 impl ReviewPage
 {
+    /// @brief 본문 아래로 내려간 실행 입력에서만 재료 다음에 검증 범위를 읽는다.
+    fn focus_physical(self, stacked: bool, checked: Option<&Value>) -> bool
+    {
+        stacked && self == Self::Input && checked.is_some()
+    }
+
     fn heading(self) -> &'static str
     {
         match self
@@ -65,6 +75,7 @@ impl InputReview
             ports: FocusTarget::new(33, window, cx),
             report: FocusTarget::new(34, window, cx),
             materials: FocusTarget::new(35, window, cx),
+            physical: FocusTarget::new(36, window, cx),
             loss: FocusTarget::new(35, window, cx),
             plot: FocusTarget::new(36, window, cx),
             gaps: Vec::new(),
@@ -110,17 +121,12 @@ impl ConditionsView
 {
     /// @brief 실행 준비와 구분한 입력 검사, 실제 지원 범위와 출처를 보여 준다.
     pub(in crate::workspace) fn render_solver_review(&mut self, project_name: &SharedString, saved_is_current: bool,
-        execution: Option<&SolverExecution>, window: &mut Window, cx: &mut Context<Workspace>) -> (Div, Div)
+        execution: Option<&SolverExecution>, stacked: bool, window: &mut Window, cx: &mut Context<Workspace>) -> (Div, Div)
     {
         let current = self.revision().zip(self.selected);
         let condition = rows(&self.report["saved"]).iter().find(|row| uuid(&row["id"]) == self.selected && self.selected.is_some());
         let preview = self.preview.as_ref().filter(|_| saved_is_current && current.is_some());
-        let report = match preview
-        {
-            Some(MeshPreview::Ready { report, .. }) => Some(report),
-            _ => None,
-        };
-        let checked = report.filter(|report| report["model"].is_object() && report["desktop_scope"].is_object());
+        let checked = checked_report(preview);
         let heading = self.review.page.heading();
         let mesh = self.review.page == ReviewPage::Mesh;
         let title = review_group("solver-input-heading", heading).child(section_title(heading));
@@ -128,7 +134,8 @@ impl ConditionsView
             .child(self.review.tabs(cx))
             .child(self.review.heading.track(title))
             .child(self.review.actions(saved_is_current && current.is_some(), checked.is_some() && !mesh, cx));
-        let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
+        let physical = self.review.page.focus_physical(stacked, checked).then_some(&self.review.physical);
+        let right = input_source(project_name, self.report["revision_id"].as_str(), checked, physical);
         if mesh
         {
             let count = checked.map_or(0, |report|
@@ -231,7 +238,17 @@ fn checklist(report: Option<&Value>, condition: &Value) -> Div
     div().child(table_with_spans("solver-input-checklist", "실행 전 입력 검사", &["검사 항목", "사용 상태", "입력값과 근거"], &[2, 2, 4], data))
 }
 
-fn input_source(project: &SharedString, revision: Option<&str>, report: Option<&Value>) -> Div
+/// @brief 실행 준비와 검증 범위 안내에 같은 입력 검사 결과를 사용한다.
+fn checked_report(preview: Option<&MeshPreview>) -> Option<&Value>
+{
+    match preview
+    {
+        Some(MeshPreview::Ready { report, .. }) if report["model"].is_object() && report["desktop_scope"].is_object() => Some(report),
+        _ => None,
+    }
+}
+
+fn input_source(project: &SharedString, revision: Option<&str>, report: Option<&Value>, physical: Option<&FocusTarget>) -> Div
 {
     let mut card = div().w(px(265.)).min_w_0().flex().flex_col().gap_2().p_3()
         .border_1().border_color(rgb(0xd0d8e3)).child(section_title("실행 입력"))
@@ -244,8 +261,16 @@ fn input_source(project: &SharedString, revision: Option<&str>, report: Option<&
         card = card
             .child(label("solver-input-model", format!("네이티브 PCB · 집중 급전 {ports}개")))
             .child(label("solver-input-runtime", format!("openEMS {} · CSXCAD {}", text(&runtime["openems_version"]), text(&runtime["csxcad_version"]))))
-            .child(label("solver-input-runtime-profile", text(&runtime["runtime_profile"]).to_owned()))
-            .child(label("solver-input-physical", "제작·실측 검증 미평가".to_owned()));
+            .child(label("solver-input-runtime-profile", text(&runtime["runtime_profile"]).to_owned()));
+        let message = "제작·실측 검증 미평가\n해석에 계측기 연결은 필요 없습니다.";
+        if let Some(focus) = physical
+        {
+            let notice = review_group("solver-input-physical", message).track_focus(&focus.handle())
+                .text_sm().text_color(rgb(0x425970)).child(message);
+            // 개정과 실행 환경까지 함께 보여 주되 카드가 본문보다 길면 마지막 안내를 우선한다.
+            return focus.track_group(card.child(notice), |parts| parts.last());
+        }
+        card = card.child(label("solver-input-physical", message.to_owned()));
     }
     card
 }
