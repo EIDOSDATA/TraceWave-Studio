@@ -63,7 +63,8 @@ impl SurfaceEditor
             _ => "미적용 입력 · 표시와 출력, 해석 포함 범위를 따로 확인하십시오.".to_owned(),
         };
         dialog.child(div().w_full().flex().flex_wrap().items_center().gap_2()
-            .child(crate::heading("surface-title", "표면층과 개구".into()))
+            .child(div().id("surface-title").accessibility_id("surface-title").role(Role::Heading)
+                .aria_level(1).aria_label("표면층과 개구").text_size(gpui::rems(1.5)).child("표면층과 개구"))
             .child(label("surface-project", format!("{} · 저장 개정 {}", self.title, self.source.revision))
                 .min_w_0().max_w_full()))
             .when_some(notice, |dialog, notice| dialog.child(notice))
@@ -79,9 +80,11 @@ impl SurfaceEditor
     }
 
     /// @brief 검토한 뒤에만 적용을 제공하고 게시한 뒤에는 저장을 재시도할 수 있다.
-    fn actions(&self, cx: &mut Context<Workspace>) -> Div
+    fn actions(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let mut bar = div().w_full().flex().flex_wrap().gap_2();
+        // @brief 같은 층을 다시 검토해도 이전 후보의 접근성 명령을 이어받지 않는다.
+        let group = self.review.as_ref().map_or(uuid::Uuid::nil(), |review| review.command);
+        let mut bar = div().id(format!("surface-actions-{group}")).w_full().flex().flex_wrap().gap_2();
         if self.applied.is_some()
         {
             bar = bar.child(control("surface-save", "표면층 개정 저장", 150).track_focus(&self.action_focus)
@@ -97,12 +100,22 @@ impl SurfaceEditor
             {
                 "검토한 변경 적용"
             };
+            let command = review.command;
+            let current = move |workspace: &Workspace| workspace.surface_editor.as_ref().is_some_and(|editor|
+                editor.departure.is_none() && editor.applied.is_none()
+                    && editor.review.as_ref().is_some_and(|review| review.command == command));
             bar = bar.child(control("surface-apply", caption, 150).track_focus(&self.action_focus)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_surface(window, cx))))
-                .child(control("surface-edit", "입력으로 돌아가기", 151)
-                    .on_click(cx.listener(|workspace, _, window, cx|
+                .on_click(cx.listener(move |workspace, _, window, cx|
+                {
+                    if current(workspace)
                     {
-                        if let Some(editor) = &mut workspace.surface_editor
+                        workspace.apply_surface(window, cx);
+                    }
+                })))
+                .child(control("surface-edit", "입력으로 돌아가기", 151)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        if current(workspace) && let Some(editor) = &mut workspace.surface_editor
                         {
                             editor.review = None;
                             editor.error = None;

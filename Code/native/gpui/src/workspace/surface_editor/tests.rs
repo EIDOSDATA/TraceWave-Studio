@@ -53,6 +53,25 @@ fn bottom(source: &Source) -> Fields
     fields
 }
 
+/// @brief Y 미정인 개구 뒤의 오류만 정정하고 원점 바깥의 음수 좌표는 허용한다.
+#[test]
+fn rejected_opening_preserves_missing_values_and_original_number()
+{
+    let (_folder, project) = independent();
+    let source = Source::first(&project).unwrap();
+    let mut fields = bottom(&source);
+    assert_eq!(fields.invalid_opening(), None);
+    for raw in ["10 12 -2 3", "10 12 1 0", "10 12 1", "10 12 NaN 3", "10 12 1 3 2"]
+    {
+        fields.openings.push(raw.to_owned());
+        assert_eq!(fields.invalid_opening(), Some(2));
+        assert!(source.review(&project, fields.clone(), false).is_err());
+        fields.openings.pop();
+    }
+    fields.openings.push("-1 -2 1 3".to_owned());
+    assert_eq!(fields.invalid_opening(), None);
+}
+
 /// @brief 미리보기, 실제 ID의 적용과 재열기 후 재전송은 단일 개정에 대응한다.
 #[test]
 fn creates_surface_with_separate_openings_and_replays_receipt()
@@ -63,6 +82,8 @@ fn creates_surface_with_separate_openings_and_replays_receipt()
     let original = project.read_revision(source.revision).unwrap();
     let fields = bottom(&source);
     let review = source.review(&project, fields.clone(), false).unwrap();
+    let repeated = source.review(&project, fields.clone(), false).unwrap();
+    assert_ne!(review.command, repeated.command);
     let preview = &review.report;
     assert!(preview["record_id"].is_string());
     assert_eq!(em_status(preview), "사용자 설정으로 해석 제외");

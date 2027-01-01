@@ -195,6 +195,12 @@ impl Workspace
         {
             self.save_surface(window, cx);
         }
+        else if editor.departure.is_none() && editor.review.is_some() && !key.modifiers.modified()
+            && crate::list_navigation::scroll_detail(&editor.scroll, &key.key)
+        {
+            // @brief 검토·적용 화면에서만 개구 배치와 원본 사이를 키보드로 이동한다.
+            cx.notify();
+        }
         else
         {
             return;

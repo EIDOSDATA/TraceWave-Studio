@@ -24,6 +24,7 @@ pub(super) struct Draft
 {
     pub fields: Fields,
     pub notes: HashMap<String, Input>,
+    pub options: HashMap<String, Vec<Target>>,
     pub openings: Vec<Input>,
     pub reason: Input,
 }
@@ -102,8 +103,26 @@ impl Draft
         cx: &mut Context<Workspace>) -> Self
     {
         let mut notes = HashMap::new();
+        let mut options = HashMap::new();
+        let mut flag_order = 110;
         for (index, field) in rows(&report["fields"]).iter().enumerate()
         {
+            // @brief 같은 선택지의 초점을 유지하고 좁은 창에서 실제 단추까지 스크롤한다.
+            let mut target = |order| Target::new(cx.focus_handle().tab_index(order).tab_stop(true), window, cx);
+            if field["kind"] == "choice"
+            {
+                let order = 20 + index as isize * 6;
+                let buttons = rows(&field["choices"]).iter().enumerate()
+                    .map(|(i, _)| target(order + i as isize)).collect();
+                options.insert(text(&field["key"]).to_owned(), buttons);
+                continue;
+            }
+            if field["kind"] == "bool"
+            {
+                options.insert(text(&field["key"]).to_owned(), vec![target(flag_order)]);
+                flag_order += 1;
+                continue;
+            }
             if !matches!(text(&field["kind"]), "text" | "quantity")
             {
                 continue;
@@ -125,6 +144,7 @@ impl Draft
         {
             fields: initial.clone(),
             notes,
+            options,
             openings,
             reason,
         }

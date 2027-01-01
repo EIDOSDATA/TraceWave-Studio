@@ -83,13 +83,15 @@ impl SurfaceEditor
             };
             let field_key = key.to_owned();
             let selection = choice["value"].clone();
-            named_control(format!("surface-{key}-{suffix}"), label.to_owned(), index + order as isize)
-                .aria_label(accessible)
+            let target = &self.draft.options[key][order];
+            let button = named_control(format!("surface-{key}-{suffix}"), label.to_owned(), index + order as isize)
+                .aria_label(accessible).track_focus(&target.focus)
                 .when(selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
                     workspace.set_surface_field(&field_key, selection.clone(), cx);
-                }))
+                }));
+            target.track(&self.scroll, button)
         });
         div().w_full().flex().flex_col().gap_1()
             .child(label(format!("surface-label-{key}"), title.to_owned()))
@@ -152,12 +154,15 @@ impl SurfaceEditor
                 "꺼짐"
             };
             let title = format!("{} · {state}", text(&field["label"]));
-            flags = flags.child(named_control(format!("surface-{key}"), title, 110 + index as isize)
+            let target = &self.draft.options[&key][0];
+            let button = named_control(format!("surface-{key}"), title, 110 + index as isize)
+                .track_focus(&target.focus)
                 .when(enabled, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
                     workspace.set_surface_field(&key, Value::Bool(!enabled), cx);
-                })));
+                }));
+            flags = flags.child(target.track(&self.scroll, button));
         }
         flags
     }

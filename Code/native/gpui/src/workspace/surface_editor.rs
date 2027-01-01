@@ -204,7 +204,16 @@ impl Workspace
                 editor.scroll.set_offset(Default::default());
                 editor.action_focus.focus(window, cx);
             }
-            Err(error) => editor.error = Some(error.to_string()),
+            Err(error) =>
+            {
+                if !remove && let Ok(fields) = editor.draft.current(cx)
+                    && let Some(index) = fields.invalid_opening()
+                    && let Some(input) = editor.draft.openings.get(index)
+                {
+                    input.focus(window, cx);
+                }
+                editor.error = Some(error.to_string());
+            }
         }
         cx.notify();
     }

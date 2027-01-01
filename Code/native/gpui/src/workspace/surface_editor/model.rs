@@ -26,7 +26,7 @@ pub(super) struct Source
 pub(super) struct Review
 {
     revision: Uuid,
-    command: Uuid,
+    pub(super) command: Uuid,
     input: Value,
     pub fields: Fields,
     pub report: Value,
@@ -47,6 +47,28 @@ pub(super) fn text(value: &Value) -> &str
 
 impl Fields
 {
+    /// @brief 코어가 거절한 뒤 정정할 행을 찾는다. 미정인 칸은 입력 오류로 취급하지 않는다.
+    pub(super) fn invalid_opening(&self) -> Option<usize>
+    {
+        self.openings.iter().position(|line|
+        {
+            let mut columns = line.split_whitespace();
+            for index in 0..4
+            {
+                let Some(raw) = columns.next() else
+                {
+                    return true;
+                };
+                if raw != "-" && !raw.parse::<f64>().is_ok_and(|value|
+                    value.is_finite() && (index < 2 || value > 0.))
+                {
+                    return true;
+                }
+            }
+            columns.next().is_some() || line.contains(['\r', '\n'])
+        })
+    }
+
     /// @brief 이름·선택값은 문자열, 표시·출력·해석은 각각 독립된 부울로 읽는다.
     pub(super) fn read(report: &Value) -> Result<Self>
     {
