@@ -99,6 +99,12 @@ impl Controls
         Self([Uuid::new_v4(), Uuid::new_v4()])
     }
 
+    /// @brief 같은 입력 열이라도 새로 표시한 뒤에는 직전 화면의 키를 재사용하지 않는다.
+    fn renew(&mut self)
+    {
+        *self = Self::new();
+    }
+
     fn request(&self, output: Output) -> Uuid
     {
         self.0[output as usize]
@@ -161,6 +167,12 @@ impl StudyRecording
             loss_toggle: FocusTarget::new(49, window, cx),
             fields,
         }
+    }
+
+    /// @brief 열 선택과 편집 원문은 보존하고 새로 표시할 두 열의 요청만 갱신한다.
+    pub(super) fn reopen(&mut self)
+    {
+        self.controls.renew();
     }
 
     /// @brief 기록을 끈 뒤에도 사용자가 수정해 둔 세부 입력을 보호한다.

@@ -103,3 +103,23 @@ fn composing_blocks_either_toggle_and_summary_separates_verification()
     assert!(selected.toggle(Output::Loss, false));
     assert_eq!(selected.summary(), ["요청 안 함", "기록 요청", "별도 검증 필요", "미정 · 미검증"]);
 }
+
+/// @brief 방사 탭을 다시 연 뒤에는 두 열 모두 종전 요청으로 초안이나 선택을 바꿀 수 없다.
+#[test]
+fn reopened_recording_rejects_both_prior_column_requests()
+{
+    let mut controls = Controls::new();
+    let prior = [Output::Radiation, Output::Loss].map(|output| (output, controls.request(output)));
+    controls.renew();
+    let mut selection = Selection::from_settings(&json!({"radiation":{}, "power_balance":{}}));
+    let initial = selection;
+    for (output, request) in prior
+    {
+        assert_ne!(request, controls.request(output));
+        assert!(!controls.toggle(output, request, &mut selection, false));
+        assert!(selection == initial);
+    }
+    let current = controls.request(Output::Loss);
+    assert!(controls.toggle(Output::Loss, current, &mut selection, false));
+    assert_eq!(selection.summary()[..2], ["기록 요청", "요청 안 함"]);
+}

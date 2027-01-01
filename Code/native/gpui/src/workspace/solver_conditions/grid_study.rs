@@ -233,22 +233,22 @@ impl GridStudy
         {
             if let Some(index) = FIELD_NAMES.iter().position(|(_, _, key)| key == path)
             {
-                self.page = StudyPage::Setup;
+                self.select_page(StudyPage::Setup);
                 self.fields[index].focus(window, cx);
             }
             else if let Some(field) = levels::PATHS.iter().position(|key| key == path)
                 .and_then(|index| self.levels.get(index))
             {
-                self.page = StudyPage::Setup;
                 field.focus(window, cx);
+                self.select_page(StudyPage::Setup);
             }
             else if self.recording.focus_error(path, window, cx)
             {
-                self.page = StudyPage::Recording;
+                self.select_page(StudyPage::Recording);
             }
             else if self.criteria.focus_error(path, window, cx)
             {
-                self.page = StudyPage::Criteria;
+                self.select_page(StudyPage::Criteria);
             }
         }
         self.error = Some(feedback);

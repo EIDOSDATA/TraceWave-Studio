@@ -56,6 +56,16 @@ impl StudyNavigation
 
 impl GridStudy
 {
+    /// @brief 직접 탭을 바꾸거나 오류가 있는 탭으로 복귀할 때만 보이지 않던 기록 열의 요청을 새로 만든다.
+    pub(super) fn select_page(&mut self, page: StudyPage)
+    {
+        if page == StudyPage::Recording && self.page != page
+        {
+            self.recording.reopen();
+        }
+        self.page = page;
+    }
+
     /// @brief 조합 중인 한글이 있는 탭은 다른 탭으로 넘기거나 Esc로 닫지 않는다.
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
     {
@@ -126,7 +136,7 @@ impl Workspace
         {
             return;
         }
-        study.page = page;
+        study.select_page(page);
         self.scroll.set_offset(Default::default());
         study.restore_focus(window, cx);
         cx.notify();
