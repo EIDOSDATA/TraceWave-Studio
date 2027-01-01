@@ -41,8 +41,7 @@ impl OutputView
                 }
                 if form.published != item
                 {
-                    form.leave_history();
-                    form.published = item.clone();
+                    form.open_publication(item.clone());
                 }
                 Ok(Some(form.focus.publication.handle()))
             }));
@@ -51,7 +50,7 @@ impl OutputView
     }
 
     /// @brief 외부 파일을 만들지 않는 검증을 제공하고 저장 시에는 원문을 다시 읽는다.
-    pub(super) fn render_published_package(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_published_package(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let form = &self.handoff;
         let item = &form.published;
@@ -74,7 +73,8 @@ impl OutputView
                 .when(!form.check_failed, |row| row.child(save_button(item.clone(), cx)))
                 .child(return_button(item.clone(), cx))))
             .when(form.checking.is_some(), |panel| panel.child(return_button(item.clone(), cx)));
-        div().min_w_0().flex().flex_col().gap_1().child(form.focus.publication.track(file))
+        div().id(format!("handoff-package-{}", form.publication_visit))
+            .min_w_0().flex().flex_col().gap_1().child(form.focus.publication.track(file))
             .when_some(checked, |panel, result|
             {
                 let verified = group("handoff-verified", "보존 ZIP의 길이와 SHA-256 일치".to_owned())

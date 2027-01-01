@@ -53,6 +53,7 @@ pub(super) struct HandoffView
     request: Option<Uuid>,
     history: Value,
     published: Value,
+    publication_visit: Uuid,
     verified: Option<scope::Verified>,
     checking: Option<Uuid>,
     check_failed: bool,
@@ -96,6 +97,7 @@ impl HandoffView
             request: None,
             history: Value::Null,
             published: Value::Null,
+            publication_visit: Uuid::new_v4(),
             verified: None,
             checking: None,
             check_failed: false,
@@ -146,6 +148,14 @@ impl HandoffView
             return Err(Error::Conflict("진행 중인 발행 확인 또는 사본 저장을 마치십시오."));
         }
         Ok(())
+    }
+
+    /// @brief 같은 발행을 다시 열어도 직전 열람의 대조·저장·복귀 단추를 재사용하지 않는다.
+    fn open_publication(&mut self, item: Value)
+    {
+        self.leave_history();
+        self.publication_visit = Uuid::new_v4();
+        self.published = item;
     }
 
     /// @brief 열람을 마친 보존본의 대조 결과와 대기 요청만 해제하고 검토 중인 초안을 유지한다.
@@ -272,8 +282,7 @@ impl OutputView
             {
                 review.submitted = true;
                 form.request = None;
-                form.published = receipt;
-                form.verified = None;
+                form.open_publication(receipt);
                 form.notice = Some(("발행을 완료했습니다.".to_owned(), false));
                 form.refresh(project);
                 Ok(())
