@@ -22,6 +22,7 @@ pub(super) enum Request
 pub(super) struct Pending
 {
     id: Uuid,
+    pub(super) retry_id: Uuid,
     criterion: usize,
     request: Request,
     companion: Option<Request>,
@@ -39,7 +40,13 @@ impl Pending
             Request::Samples { .. } => original.and_then(offset).map(|offset| Request::Original { offset }),
             Request::Original { .. } => offset(page).map(|offset| Request::Samples { offset, forward: true }),
         };
-        Self { id, criterion, request, companion }
+        Self { id, criterion, request, companion, retry_id: Uuid::new_v4() }
+    }
+
+    /// @brief 원문과 표본 위치를 보존하되 이번 조회 실패에만 응답하는 단추를 만든다.
+    pub(super) fn repeated(&self) -> Self
+    {
+        Self { retry_id: Uuid::new_v4(), ..self.clone() }
     }
 
     /// @brief 요약은 항상 먼저 검사하고 마지막으로 요청한 쪽에서 초점을 받는다.
@@ -96,7 +103,7 @@ impl TargetAssessmentView
         }
         if self.error.is_some()
         {
-            self.pending = Some(Rc::new(pending.clone()));
+            self.pending = Some(Rc::new(pending.repeated()));
             return self.failure.handle();
         }
         focus
@@ -107,6 +114,7 @@ impl TargetAssessmentView
     {
         let text = format!("평가 원본을 확인할 수 없어 판정을 숨겼습니다. 원본을 복원하면 {} 다시 읽습니다. {error}",
             pending.description());
+        let retry_id = pending.retry_id;
         let pending = pending.clone();
         let retry = command(control("target-assessment-retry", "같은 위치 다시 읽기", 35), cx, move |view, project|
         {
@@ -118,10 +126,12 @@ impl TargetAssessmentView
             }
             Some(assessment.restore(project, &view.detail, &pending))
         });
-        div().flex().flex_col().gap_2().items_start()
+        let panel = div().flex().flex_col().gap_2().items_start()
             .child(div().id("target-assessment-error").accessibility_id("target-assessment-error")
                 .role(Role::Alert).aria_label(text.clone()).bg(rgb(0xffefed)).text_color(rgb(0x91251e))
                 .p_2().child(text))
-            .child(self.failure.track(retry))
+            .child(div().id(format!("target-assessment-retry-{retry_id}"))
+                .child(retry.track_focus(&self.failure.handle())));
+        self.failure.track_trailing_preview(panel)
     }
 }

@@ -135,3 +135,19 @@ fn recovery_distinguishes_preview_and_first_page()
     assert_eq!(pending(original, &page).pages().collect::<Vec<_>>(), [first, original]);
     assert_eq!(pending(Request::Summary, &page).pages().count(), 0);
 }
+
+/// @brief 조회가 다시 실패해도 두 위치와 방향은 유지하고 이전 복구 요청만 만료시킨다.
+#[test]
+fn repeated_assessment_failure_renews_retry_without_losing_either_page()
+{
+    use super::recovery::{Pending, Request};
+    use uuid::Uuid;
+
+    let sample = Request::Samples { offset: 201, forward: false };
+    let original = json!({"offset": 2048});
+    let first = Pending::new(Uuid::new_v4(), 1, sample, &Value::Null, Some(&original));
+    let second = first.repeated();
+    assert_ne!(first.retry_id, second.retry_id);
+    assert_eq!(second.description(), "2번 지표의 202번 표본부터");
+    assert_eq!(second.pages().collect::<Vec<_>>(), [Request::Original { offset: 2048 }, sample]);
+}
