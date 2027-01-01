@@ -2,6 +2,33 @@
 
 use super::*;
 use crate::core_display::coordinate_text;
+use uuid::Uuid;
+
+/// @brief 같은 축을 연속으로 편집하는 동안에만 같은 단면 조작을 받는다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct AxisVisit
+{
+    pub(super) axis: Axis,
+    pub(super) id: Uuid,
+}
+
+impl AxisVisit
+{
+    /// @brief 같은 실행과 축으로 돌아와도 이전 입력란과 명령 경로를 다시 사용하지 않는다.
+    pub(super) fn new(axis: Axis) -> Self
+    {
+        Self { axis, id: Uuid::new_v4() }
+    }
+
+    /// @brief 다른 축으로 옮기거나 숨겼던 단면을 다시 연 경우에만 명령을 만료한다.
+    pub(super) fn update(&mut self, axis: Axis, visible: bool)
+    {
+        if !visible || self.axis != axis
+        {
+            *self = Self::new(axis);
+        }
+    }
+}
 
 pub(super) struct Position
 {
@@ -18,8 +45,13 @@ impl Position
         index: usize, value: f64, window: &mut Window, cx: &mut Context<Workspace>,
     ) -> Self
     {
-        let note = cx.new(|cx| Note::new("cad-section-position", "절단 위치 (mm)", cx)
-            .with_tab_index(63).with_value(value.to_string()));
+        let note = cx.new(|cx|
+        {
+            let mut note = Note::new("cad-section-position", "절단 위치 (mm)", cx)
+                .with_tab_index(63).with_value(value.to_string());
+            note.dock_in_header(cx);
+            note
+        });
         let reveal = FocusTarget::for_input(note.read(cx).focus.clone(), window, cx);
         let mut previous = Some(value.to_string());
         let change = cx.observe(&note, move |workspace, field, cx|
@@ -66,7 +98,7 @@ impl SectionView
     /// @brief IME가 아직 보고하지 않은 값을 변경이나 닫기로 소실하지 않는다.
     pub(super) fn ready(&mut self, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
-        let input = &mut self.inputs[self.axis.index()];
+        let input = &mut self.inputs[self.visit.axis.index()];
         if input.note.read(cx).committed_value().is_some()
         {
             return true;
@@ -83,13 +115,13 @@ impl SectionView
         {
             return;
         }
-        let index = self.axis.index();
+        let index = self.visit.axis.index();
         let (low, high) = (envelope.low[index], envelope.high[index]);
         let input = &mut self.inputs[index];
         let value = input.value(low, high, cx);
         match command
         {
-            Command::Axis(axis) => self.axis = axis,
+            Command::Axis(axis) => self.visit.update(axis, true),
             Command::Side(high) => self.keep_high = high,
             Command::Preview if self.preview || value == Some(self.positions[index]) =>
             {
@@ -121,9 +153,10 @@ impl SectionView
 impl Workspace
 {
     /// @brief 이 조작으로는 CAD 작업이나 설계 변경을 발행하지 않는다.
-    pub(super) fn change_cut(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn change_cut(&mut self, visit: AxisVisit, command: Command, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(orbit) = &mut self.orbit && let Some(view) = &mut orbit.section
+            && view.visit == visit
         {
             view.change(command, orbit.envelope, window, cx);
             orbit.refresh_section(cx);
@@ -135,6 +168,25 @@ impl Workspace
 mod tests
 {
     use super::*;
+
+    /// @brief 연속 재배치는 명령을 유지하고 축 왕복 또는 닫기 후 복귀는 같은 축이라도 다시 부여한다.
+    #[test]
+    fn cut_commands_expire_when_switching_axes_or_reopening()
+    {
+        let first = AxisVisit::new(Axis::X);
+        let mut active = first;
+        active.update(Axis::X, true);
+        assert!(active == first);
+        active.update(Axis::Z, true);
+        assert!(active.axis == Axis::Z);
+        assert_ne!(first.id, active.id);
+        active.update(Axis::X, true);
+        assert_ne!(first.id, active.id);
+        let second = active;
+        active.update(Axis::X, false);
+        assert_ne!(second.id, active.id);
+        assert!(active.axis == Axis::X);
+    }
 
     /// @brief 실제 X·Z 좌표의 양 끝과 범위 밖, 비유한수 및 잘못된 단위를 구분한다.
     #[test]

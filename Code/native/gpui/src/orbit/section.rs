@@ -12,7 +12,7 @@ mod stroke;
 
 pub(super) use stroke::SectionStroke;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Axis
 {
     X,
@@ -136,7 +136,7 @@ fn interpolate(start: Vertex, end: Vertex, t: f64) -> Vertex
 /// @brief 세 축별 위치와 미적용 원문을 독립적으로 보관한다.
 pub(super) struct SectionView
 {
-    axis: Axis,
+    visit: input::AxisVisit,
     positions: [f64; 3],
     keep_high: bool,
     preview: bool,
@@ -152,7 +152,7 @@ impl SectionView
         let orders = [60, 61, 62, 64, 65, 66, 67, 68];
         Self
         {
-            axis: Axis::Y,
+            visit: input::AxisVisit::new(Axis::Y),
             positions: envelope.center,
             keep_high: true,
             preview: false,
@@ -163,7 +163,8 @@ impl SectionView
 
     fn applied(&self) -> Plane
     {
-        Plane { axis: self.axis, position: self.positions[self.axis.index()], keep_high: self.keep_high }
+        let axis = self.visit.axis;
+        Plane { axis, position: self.positions[axis.index()], keep_high: self.keep_high }
     }
 
     pub(super) fn plane(&self) -> Option<Plane>
@@ -179,7 +180,7 @@ impl SectionView
 
     fn focus_input(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.inputs[self.axis.index()].note.read(cx).focus.clone().focus(window, cx);
+        self.inputs[self.visit.axis.index()].note.read(cx).focus.clone().focus(window, cx);
     }
 }
 
