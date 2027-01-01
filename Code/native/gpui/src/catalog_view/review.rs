@@ -81,11 +81,15 @@ pub(super) fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
     view
 }
 
+/// @brief 두께가 없는 원문과 후보에는 수치나 단위를 붙이지 않는다.
+pub(super) fn millimeters(value: &Value) -> String
+{
+    value.as_f64().map_or_else(|| "미정".to_owned(), |mm| format!("{mm} mm"))
+}
+
 /// @brief 완성 두께의 공차와 각 층 모델 합계는 독립적인 값으로 남긴다.
 fn thickness_summary(candidate: &Value) -> String
 {
-    let millimeters = |source: &Value| source.as_f64()
-        .map_or_else(|| "미정".to_owned(), |value| format!("{value} mm"));
     let nominal = millimeters(&candidate["source_draft"]["nominal_thickness_mm"]);
     let modeled = millimeters(&candidate["modeled_total_thickness_mm"]);
     format!("원문 공칭 {nominal} · 모델 합계 {modeled}")
@@ -185,11 +189,10 @@ pub(super) fn project_panel(
     view
 }
 
-/// @brief 원문과 후보의 미정 두께를 수치 0과 구분한다.
-fn layer_text(layer: &Value) -> SharedString
+/// @brief 원문과 검토 행, 층 설정 제목에서 같은 층 역할을 표시한다.
+pub(super) fn layer_role(layer: &Value) -> &'static str
 {
-    let name = layer["name"].as_str().unwrap_or("");
-    let role = match layer["role"].as_str()
+    match layer["role"].as_str()
     {
         Some("conductor") => "도체",
         Some("dielectric") => "유전체",
@@ -197,7 +200,14 @@ fn layer_text(layer: &Value) -> SharedString
         Some("adhesive") => "접착층",
         Some("air") => "공기",
         _ => "역할 미정",
-    };
+    }
+}
+
+/// @brief 원문과 후보의 미정 두께를 수치 0과 구분한다.
+fn layer_text(layer: &Value) -> SharedString
+{
+    let name = layer["name"].as_str().unwrap_or("");
+    let role = layer_role(layer);
     let thickness = layer["thickness_mm"].as_f64().map_or_else(|| "두께 미정".to_owned(), |value| format!("{value} mm"));
     format!("{name} · {role} · {thickness}").into()
 }

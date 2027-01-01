@@ -6,6 +6,7 @@ use crate::scroll_target::Target;
 use choices::Choice;
 use gpui::{AppContext, Context, Entity, Window};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 mod choices;
 mod panel;
@@ -16,6 +17,8 @@ pub(super) struct LayerInput
 {
     pub(super) key: String,
     name: String,
+    heading: String,
+    warning_for: Cell<Option<usize>>,
     pub(super) thickness: Entity<Note>,
     pub(super) reason: Entity<Note>,
     /// @brief 같은 원문을 다시 조회해도 마지막으로 거절한 값과 근거의 위치를 유지한다.
@@ -58,6 +61,7 @@ impl CatalogView
             return;
         };
         let name = layer["name"].as_str().unwrap_or(&key).to_owned();
+        let heading = panel::heading(&name, layer, &review.candidate["candidate_layers"][index]);
         let context = match workspace.read(cx).pcb_selection_context()
         {
             Ok(context) => context,
@@ -100,7 +104,8 @@ impl CatalogView
         let material_choices = Choice::materials(&context, &mut target);
         self.scroll.set_offset(Default::default());
         self.editor = Some(ReviewEditor::Layer(LayerInput {
-            key, name, thickness, reason, rejection: None, existing_layer, material, layer_choices, material_choices,
+            key, name, heading, warning_for: Cell::new(None), thickness, reason, rejection: None,
+            existing_layer, material, layer_choices, material_choices,
             thickness_target, reason_target, review_target: target(), close_target: target(),
         }));
         self.failure = None;
@@ -177,6 +182,8 @@ impl CatalogView
         if let Some((choice, _)) = edit.conflict()
         {
             self.failure = None;
+            // @brief 검토 단추에서 위로 돌아올 때 경고가 선택지 위로 밀리지 않게 위에서부터 맞춘다.
+            self.scroll.set_offset(Default::default());
             choice.target.request();
             choice.target.focus.focus(window, cx);
             cx.notify();

@@ -30,7 +30,7 @@ impl Render for CatalogView
                 .when(index == self.kind, |tab| tab.bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce)))
                 .child(*name).on_click(cx.listener(move |view, _, window, cx| view.start_search(index, window, cx)))
         }).collect::<Vec<_>>();
-        let mut body = crate::panel().gap_2().p_3().when(compact, |panel| panel.gap_1().p_2())
+        let mut body = crate::panel().gap_2().p_3().when(compact, |panel| panel.gap_1().p_1())
             .bg(rgb(0xf1f4f8)).text_color(rgb(0x20344c))
             .child(div().w_full().flex().flex_wrap().items_center().gap_2()
                 .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
@@ -187,6 +187,7 @@ impl Render for CatalogView
             106.
         };
         let entries = self.records(cx).p_2().bg(rgb(0xffffff))
+            .when(compact, |list| list.gap_1().py_1())
             .when(reference.is_some() && !narrow, |list| list.max_h(px(112.)))
             .when(narrow && selected, |list| list.max_h(px(list_height)))
             .when(!selected || (!narrow && reference.is_none()), |list| list.flex_1());
