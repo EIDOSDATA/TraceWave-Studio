@@ -2,6 +2,37 @@
 
 use super::{Checked, DesktopRuntimeCheck, DesktopRuntimePaths, Notice};
 
+/// @brief 다른 창과 충돌하면 미적용 후보 중 실제로 변경한 프로그램부터 확인한다.
+#[test]
+fn blocked_paths_show_the_changed_candidate_before_the_unchanged_program()
+{
+    use super::{Worker, pending_worker};
+    let saved = DesktopRuntimePaths::default();
+    let mut draft = saved.clone();
+    assert!(pending_worker(&saved, &draft, Worker::Cad).is_none());
+    draft.openems = Some("해석.exe".into());
+    assert!(matches!(pending_worker(&saved, &draft, Worker::Cad), Some(Worker::OpenEms)));
+    draft.cad = Some("형상.exe".into());
+    assert!(matches!(pending_worker(&saved, &draft, Worker::OpenEms), Some(Worker::OpenEms)));
+    assert!(matches!(pending_worker(&saved, &draft, Worker::Cad), Some(Worker::Cad)));
+    draft.openems = None;
+    assert!(matches!(pending_worker(&saved, &draft, Worker::OpenEms), Some(Worker::Cad)));
+}
+
+/// @brief 후보 재검사 시각은 저장 성공이나 적용 경로의 응답으로 표시하지 않는다.
+#[test]
+fn candidate_probe_explains_local_programs_and_keeps_save_rejection_separate()
+{
+    use super::panel::{VERIFICATION, candidate_state};
+    use crate::environment::Scope;
+    assert!(VERIFICATION.contains("이 PC의 CAD 임시 형상 생성과 openEMS·CSXCAD 버전 응답"));
+    assert_eq!(candidate_state(None, None, false), "후보 실행 파일의 응답을 확인하세요.");
+    assert_eq!(candidate_state(None, None, true), "후보 유지 · 적용 경로 변경 없음");
+    assert_eq!(candidate_state(None, Some("12:34:56"), true), "후보 검사 시각 12:34:56");
+    assert_eq!(candidate_state(Some(Scope::Candidate), Some("이전"), true), "후보 경로 검사 중");
+    assert_eq!(candidate_state(Some(Scope::Save), Some("이전"), false), "저장 전 재검사 중");
+}
+
 /// @brief 실제 작업자를 실행하지 않고 확인 시각과 응답만 구별하는 입력이다.
 fn inspected(cad: Option<&str>, openems: Option<&str>) -> DesktopRuntimeCheck
 {

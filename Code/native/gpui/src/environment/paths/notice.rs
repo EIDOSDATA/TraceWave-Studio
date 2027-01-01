@@ -69,7 +69,7 @@ impl Notice
             Self::Status(text) => Some((text, false)),
             Self::Failed(text) => Some((text, true)),
             Self::ChangedElsewhere if dirty => Some((
-                "다른 창에서 작업자 경로가 바뀌어 저장하지 않았습니다.\n후보를 적어 둔 뒤 Studio를 다시 시작해 저장된 경로를 확인하십시오.", true)),
+                "다른 창에서 실행 경로를 바꿔 저장하지 않았습니다.\n후보를 적어 둔 뒤 Studio를 다시 시작하세요.", true)),
             Self::ChangedElsewhere => Some((
                 "후보를 취소했습니다. 현재 적용 경로는 유지됩니다.\n다른 창에서 저장한 경로를 적용하려면 Studio를 다시 시작하십시오.", true)),
         }

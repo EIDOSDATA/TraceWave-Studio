@@ -6,6 +6,22 @@ use crate::recent_projects::display_path;
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, rgb};
 use std::path::Path;
 
+/// @brief 경로 검사와 실제 프로젝트 해석의 검증 범위를 구분한다.
+pub(super) const VERIFICATION: &str = "이 PC의 CAD 임시 형상 생성과 openEMS·CSXCAD 버전 응답을 확인합니다. 설계와 해석 정확도는 별도 검증합니다.";
+
+/// @brief 저장 전 재검사와 후보 응답은 현재 적용한 실행 파일의 상태와 분리한다.
+pub(super) fn candidate_state(running: Option<Scope>, checked_at: Option<&str>, failed: bool) -> String
+{
+    match (running, checked_at)
+    {
+        (Some(Scope::Save), _) => "저장 전 재검사 중".to_owned(),
+        (Some(Scope::Candidate), _) => "후보 경로 검사 중".to_owned(),
+        (_, Some(time)) => format!("후보 검사 시각 {time}"),
+        _ if failed => "후보 유지 · 적용 경로 변경 없음".to_owned(),
+        _ => "후보 실행 파일의 응답을 확인하세요.".to_owned(),
+    }
+}
+
 /// @brief 시각적 줄바꿈을 추가해도 화면 읽기 도구에는 원래 경로를 전달한다.
 fn path_line(id: String, title: &str, path: Option<&Path>, fallback: &str, palette: Palette) -> Div
 {
@@ -88,18 +104,27 @@ impl EnvironmentView
         let choice = choice_lines(id, selected.as_deref(), future.as_deref(), pending && active != future, palette)
             .id(format!("environment-path-selection-{id}"))
             .anchor_scroll(Some(editor.controls[index].anchor.clone()));
+        let applied = path_line(format!("environment-path-{id}"), "적용 경로", active.as_deref(), "경로 미구성", palette);
         let mut column = div().id(format!("environment-path-column-{id}"))
             .anchor_scroll(Some(editor.columns[worker as usize].clone()))
             .accessibility_id(format!("environment-path-column-{id}")).role(Role::Group).aria_label(title)
             .min_w_0().flex_1().flex().flex_col().gap_2().p_2()
             .border_1().border_color(rgb(palette.line))
-            .child(heading)
-            .child(path_line(format!("environment-path-{id}"), "적용 경로", active.as_deref(), "경로 미구성", palette))
-            .child(choice);
+            .child(heading);
+        // 다른 창에서 저장한 뒤에도 현재 선택과 재검사 응답을 경고 바로 아래에서 함께 읽는다.
+        column = if pending && !editor.can_edit()
+        {
+            column.child(choice).child(applied)
+        }
+        else
+        {
+            column.child(applied).child(choice)
+        };
         if let Some(Err(error)) = response
         {
+            let scope = if pending { "후보" } else { "적용 경로" };
             column = column.child(message(&format!("environment-path-response-{id}"),
-                format!("확인 필요 · {error}"), palette.caution));
+                format!("{scope} 확인 필요 · {error}"), palette.caution));
         }
         if editor.can_edit() && self.can_close()
         {
@@ -123,7 +148,9 @@ impl EnvironmentView
     pub(in crate::environment) fn paths_panel(&self, palette: Palette, narrow: bool, cx: &mut Context<Self>) -> Div
     {
         let editor = &self.runtime;
-        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2();
+        let blocked = narrow && editor.dirty() && !editor.can_edit();
+        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .when(blocked, |body| body.gap_1());
         let notice = editor.notice.message(editor.dirty());
         if let Some((text, failed)) = notice.filter(|_| editor.reminder().is_none())
         {
@@ -147,31 +174,19 @@ impl EnvironmentView
         }
         if editor.dirty()
         {
-            let state = if matches!(self.probe.running, Some(Scope::Save))
-            {
-                "저장 전 재검사 중".to_owned()
-            }
-            else if matches!(self.probe.running, Some(Scope::Candidate))
-            {
-                "후보 경로 검사 중".to_owned()
-            }
-            else if let Some(check) = editor.response()
-            {
-                format!("후보 검사 시각 {}", check.checked_at)
-            }
-            else if matches!(notice, Some((_, true)))
-            {
-                "후보 유지 · 적용 경로 변경 없음".to_owned()
-            }
-            else
-            {
-                "후보 연결 검사가 필요합니다.".to_owned()
-            };
+            let state = candidate_state(self.probe.running, editor.response().map(|check| check.checked_at.as_str()),
+                matches!(notice, Some((_, true))));
             body = body.child(message("environment-path-dirty", format!("미적용 경로 편집 · {state}"), palette.ink));
         }
+        let mut order = [Worker::Cad, Worker::OpenEms];
+        if blocked && let Some(saved) = &editor.saved
+            && matches!(super::pending_worker(saved, &editor.draft, editor.last_worker), Some(Worker::OpenEms))
+        {
+            order.reverse();
+        }
         let columns = div().w_full().flex().items_start().gap_2().when(narrow, |panel| panel.flex_col())
-            .child(self.path_column(Worker::Cad, palette, cx).when(narrow, |panel| panel.w_full().flex_none().gap_1().py_1()))
-            .child(self.path_column(Worker::OpenEms, palette, cx).when(narrow, |panel| panel.w_full().flex_none().gap_1().py_1()));
+            .children(order.into_iter().map(|worker| self.path_column(worker, palette, cx)
+                .when(narrow, |panel| panel.w_full().flex_none().gap_1().py_1())));
         body.child(columns)
             .child(message("environment-path-priority", "우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned(), palette.ink))
             .child(message("environment-path-config",
@@ -179,9 +194,7 @@ impl EnvironmentView
             .child(message("environment-path-scope",
                 "저장한 경로는 새 작업에 적용합니다. 프로젝트 출처, 진행 중인 작업과 과거 결과는 그대로 둡니다.".to_owned(),
                 palette.ink))
-            .child(message("environment-path-verification",
-                "연결 검사는 OCCT 임시 형상과 openEMS·CSXCAD 버전 응답을 확인합니다. 실제 설계와 해석 정확도는 별도 검증합니다."
-                    .to_owned(), palette.ink))
+            .child(message("environment-path-verification", VERIFICATION.to_owned(), palette.ink))
     }
 
     /// @brief 미적용 경로가 있을 때 닫기 자리에 취소를 두고 검사를 통과한 선택에만 저장을 제공한다.

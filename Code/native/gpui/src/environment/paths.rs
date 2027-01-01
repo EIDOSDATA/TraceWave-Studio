@@ -90,6 +90,18 @@ enum Worker
     OpenEms,
 }
 
+/// @brief 저장 거절과 편집 복귀에서 동일하게 변경한 실행 파일을 우선한다.
+fn pending_worker(saved: &DesktopRuntimePaths, draft: &DesktopRuntimePaths, last: Worker) -> Option<Worker>
+{
+    match (saved.cad != draft.cad, saved.openems != draft.openems)
+    {
+        (true, false) => Some(Worker::Cad),
+        (false, true) => Some(Worker::OpenEms),
+        (true, true) => Some(last),
+        (false, false) => None,
+    }
+}
+
 /// @brief 실행 중 외부에서 바꾼 선택을 새 후보의 기준이나 적용된 경로로 오인하지 않는다.
 fn editable_selection(active: &DesktopRuntimePaths, stored: Result<DesktopRuntimePaths, String>)
     -> Result<DesktopRuntimePaths, String>
@@ -138,13 +150,7 @@ impl Editor
         {
             return None;
         }
-        let worker = match (saved.cad != self.draft.cad, saved.openems != self.draft.openems)
-        {
-            (true, false) => Worker::Cad,
-            (false, true) => Worker::OpenEms,
-            (true, true) => self.last_worker,
-            (false, false) => return None,
-        };
+        let worker = pending_worker(saved, &self.draft, self.last_worker)?;
         Some(self.columns[worker as usize].clone())
     }
 
