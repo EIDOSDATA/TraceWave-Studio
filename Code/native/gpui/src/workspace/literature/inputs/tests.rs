@@ -1,6 +1,6 @@
 //! @brief 문헌별 허용 입력, 출처 표시 및 오류 복귀 위치를 고정한다.
 
-use super::{correction::{Correction, correction}, issue_text, location, source::input_text, target_key};
+use super::{correction::{Correction, correction}, issue_text, location, source::{coefficients, input_rows, input_text}, target_key};
 use serde_json::json;
 
 /// @brief 첫 카드가 명시 형상이어도 G001의 마지막 초기식까지 서로 다른 정지점을 가진다.
@@ -62,6 +62,54 @@ fn pending_calculation_keeps_explicit_text_and_original_values_separate()
     assert_eq!(input_text(&card, &field, &json!({"value":"23.00"}), None), "직접 입력 23.00 mm");
     assert_eq!(input_text(&card, &field, &seed, None), "계산 대기");
     assert_eq!(input_text(&card, &field, &seed, Some(&checked)), "추정 22.9433004 mm");
+}
+
+/// @brief G001의 네 초기식은 실제 요청의 원문과 보정·여유를 사용하고 길이 행을 중복하지 않는다.
+#[test]
+fn seed_comparison_preserves_reference_applied_length_and_remaining_order()
+{
+    let card = json!({"reference_inputs":{"length":{"display_value":"23"}},
+        "input_fields":[{"key":"offset_x"},{"key":"offset_y"},
+            {"key":"length","label":"도체 전체 길이","display_unit":"mm"},{"key":"width"}]});
+    let mut input = json!({"explicit_inputs":{"length":{"source":"initial_estimate"}}});
+    for (factor, extension, expected) in [
+        (1.0, 0.0, "30.5910671"), (0.75, 0.0, "22.9433004"),
+        (0.75, 0.2, "27.5319604"), (0.75, 0.3, "29.8262905"),
+    ]
+    {
+        let equation = if factor == 1.0 { "EQ-003/EQ-004" } else { "EQ-004/NORDIC_NWP008/section-3" };
+        let recipe = json!({"kappa":factor, "extension":extension, "equation":equation});
+        let value = factor * 299792458.0 / (4.0 * 2.45e9) * (1.0 + extension);
+        let checked = json!({"inputs":{"length":{"value_si":value}},"issues":[]});
+        let (length, remaining) = input_rows(&card,&input,Some(&checked));
+        assert_eq!(length.len(),1);
+        assert_eq!(length[0].0,"literature-value-length");
+        assert_eq!(length[0].1[1],"23 mm");
+        assert_eq!(length[0].1[2],format!("추정 {expected} mm"));
+        assert_eq!(remaining.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+            ["literature-value-offset_x","literature-value-offset_y","literature-value-width"]);
+        let caption = coefficients(&recipe);
+        assert!(caption.contains(&format!("보정계수 {}",recipe["kappa"])));
+        assert!(caption.contains(&format!("조정 여유 {}%",extension * 100.0)));
+        assert!(caption.ends_with(equation));
+    }
+    input["explicit_inputs"]["length"] = json!({"value":"24"});
+    let (length, remaining) = input_rows(&card,&input,None);
+    assert!(length.is_empty());
+    assert_eq!(remaining[2].1[2],"직접 입력 24 mm");
+}
+
+/// @brief 폭·주파수·가정이 거부되면 보고서에 남은 수치도 현재 적용값으로 표시하지 않는다.
+#[test]
+fn rejected_seed_conditions_do_not_expose_a_calculated_length()
+{
+    let field = json!({"key":"length","display_unit":"mm"});
+    for path in ["explicit_inputs.width","seed.frequency","seed.assumption"]
+    {
+        let checked = json!({"inputs":{"length":{"value_si":0.022943300357142856}},
+            "issues":[{"details":{"field_path":path}}]});
+        assert_eq!(input_text(&json!({}),&field,&json!({"source":"initial_estimate"}),Some(&checked)),"계산 대기");
+    }
 }
 
 /// @brief 고정된 G001 필드 번호에 의존하지 않고 연결 오류와 가정 누락을 원문 항목으로 안내한다.
