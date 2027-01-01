@@ -8,7 +8,8 @@ impl OutputView
     fn pin_command(&self, action: Edit, cx: &mut Context<Workspace>) -> Div
     {
         let position = &self.annotations.position;
-        let selected = position.selected.clone();
+        let selection = position.selection_id;
+        let visit = self.visit.id();
         let reviewed = position.reviewed.clone();
         let (target, button) = match action
         {
@@ -19,7 +20,8 @@ impl OutputView
         target.track(command(button, cx, move |view, project, cx|
         {
             let position = &view.annotations.position;
-            if position.selected != selected || position.reviewed != reviewed || !view.has_review(cx)
+            if position.selection_id != selection || position.selected.is_none()
+                || view.visit.id() != visit || !view.detail.is_null() || !view.has_review(cx)
             {
                 return Ok(None);
             }
@@ -55,7 +57,8 @@ impl OutputView
     {
         let position = &self.annotations.position;
         let pending = self.pin_pending(cx);
-        let buttons = div().min_w_0().flex_basis(gpui::rems(10.5))
+        let buttons = div().id(format!("pin-actions-{}-{}", position.selection_id, self.visit.id()))
+            .min_w_0().flex_basis(gpui::rems(10.5))
             .flex().flex_wrap().gap_1().items_center()
             .child(self.pin_command(Edit::Set, cx))
             .when(pending, |row| row.child(self.pin_command(Edit::Revert, cx)))

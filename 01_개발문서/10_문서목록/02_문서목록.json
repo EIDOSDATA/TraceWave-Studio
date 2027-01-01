@@ -1,6 +1,6 @@
 {
   "schema": "rfad.documentation-inventory/0.1",
-  "date_kst": "2026-12-30",
+  "date_kst": "2027-01-01",
   "scope": "current_development_docs_and_preserved_reference_files",
   "exclusions": [
     "Git/build/venv/.local",
@@ -32758,8 +32758,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 134951,
-      "working_tree_sha256": "69c4b30cfcf32475bcb987181ce90fcd7d7b21f30a5cda839450fb999fb31879",
+      "bytes": 135302,
+      "working_tree_sha256": "85a20dc4256739a2923fc9c3358eb912856551523e21c9b17545d3acb11c2afc",
       "text_lines": 279,
       "text_status": "utf8_read"
     },
@@ -32785,9 +32785,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1864472,
-      "working_tree_sha256": "751cf72bed6ba8ac103040870ee8e1295640f332b3983818955d63d502193711",
-      "text_lines": 11055,
+      "bytes": 1868086,
+      "working_tree_sha256": "ae0599fb1c7b165753b5b48aab1b5c6e9e7193be33834cba60ab092c300c1e08",
+      "text_lines": 11072,
       "text_status": "utf8_read"
     },
     {
@@ -33447,17 +33447,17 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 115746,
-      "working_tree_sha256": "112dff6760d0d5c873837f4801cd7fdd49dce17d9b22028280a5a4651557d1de",
-      "text_lines": 353,
+      "bytes": 116145,
+      "working_tree_sha256": "37727260ddc19e21384741c095dcfc044bce71c64cd34f8d8560074bc49c68f9",
+      "text_lines": 354,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 80550,
-      "working_tree_sha256": "425663c26e06b269d3036503b34ed5d88b68d8279ed241616b3b159a98a98115",
+      "bytes": 80589,
+      "working_tree_sha256": "319a25b458762f5f99e21b600a09e1a97751c7e7be458097666ed899bca16b22",
       "text_lines": 278,
       "text_status": "utf8_read"
     },

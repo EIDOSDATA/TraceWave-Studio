@@ -9,6 +9,7 @@ use super::*;
 /// @brief 선택한 치수와 편집 중인 종이 좌표를 분리한다.
 pub(super) struct Position
 {
+    selection_id: Uuid,
     selected: Option<(String, String)>,
     reviewed: Option<String>,
     exit_attempted: bool,
@@ -32,6 +33,7 @@ impl Position
         let watch = cx.observe(&input, |_, _, cx| cx.notify());
         Self
         {
+            selection_id: Uuid::new_v4(),
             selected: None,
             reviewed: None,
             exit_attempted: false,
@@ -61,6 +63,8 @@ impl Position
         let key = item_identity(item).ok_or(Error::Integrity("치수 위치의 원래 ID가 없습니다."))?;
         let text = draft::coordinates(item)?;
         self.input.update(cx, |input, cx| input.replace_value(&text, cx));
+        // 같은 치수로 돌아와도 이전 편집의 단추로 현재 좌표를 바꿀 수 없다.
+        self.selection_id = Uuid::new_v4();
         self.selected = Some(key);
         self.reviewed = Some(text);
         self.exit_attempted = false;
