@@ -102,7 +102,9 @@ impl OutputView
         let action = command(button, cx, move |view, _, _| Ok(view.locate_file(&source)));
         Some(div().flex().flex_wrap().items_center().gap_2()
             .child(self.pcb.locate.track(action))
-            .child(label("pcb-find-key", "그림에서 Enter".to_owned())))
+            .child(label("pcb-find-key", "← → 층 전환 · Enter 찾기".to_owned()))
+            .child(label("pcb-gerber-scope", "출력 대상 · 검토한 전층".to_owned())
+                .text_color(rgb(0x133d72)).font_weight(gpui::FontWeight::SEMIBOLD)))
     }
 
     /// @brief 표시를 바꾼 뒤에도 기존 출력 조건과 원본 층 목록의 쪽을 맞춘다.

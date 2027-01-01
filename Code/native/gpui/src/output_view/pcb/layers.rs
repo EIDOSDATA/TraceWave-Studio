@@ -8,6 +8,8 @@ use selection::PAGE;
 mod gerber;
 mod kicad;
 
+const PREVIEW_HEIGHT: f32 = 196.;
+
 /// @brief 같은 이름의 다른 층이나 사용 여부가 미정인 층으로 전환하지 않는다.
 pub(super) fn available(review: &Value, id: Uuid) -> bool
 {
@@ -87,10 +89,8 @@ fn layer_key(
         if view.error.is_none()
         {
             view.pcb.layers.start = index / PAGE * PAGE;
-            if view.pcb.tab == Tab::KiCad
-            {
-                view.pcb.picture.reveal_after_layout(&scroll);
-            }
+            // 층 이름 또는 파일 역할이 여러 줄로 바뀌어도 그림과 함께 현재 선택을 드러낸다.
+            view.pcb.picture.reveal_after_layout(&scroll);
         }
         true
     });
@@ -158,7 +158,7 @@ impl OutputView
                 .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
             div().id("pcb-preview-area").accessibility_id("pcb-preview-area")
                 .role(Role::Group).aria_label("현재 표시 층의 형상")
-                .w_full().min_w_0().pt_1()
+                .w_full().min_w_0().when(!cam, |panel| panel.pt_1())
                 .when_some(navigation::Source::capture(self), |area, source|
                 {
                     area.on_key_down(cx.listener(move |view, event, window, cx|
@@ -167,7 +167,7 @@ impl OutputView
                     }))
                 })
                 .child(paper::preview_panel(Rc::new(page.clone()), picture_description(active, description),
-                    "pcb-preview-image", 196., Some(&self.pcb.picture.handle())))
+                    "pcb-preview-image", PREVIEW_HEIGHT, Some(&self.pcb.picture.handle())))
         });
         let included = layers.iter().filter(|row| row["selected"] == true).count();
         let count = format!("포함 {included}개 · 제외 {}개", layers.len() - included);
@@ -216,11 +216,10 @@ impl OutputView
         let find = active_file.and_then(|_| self.file_button(cx));
         let correspondence = div().w_full().min_w_0().flex().flex_col().gap_1()
             .child(div().flex().flex_wrap().gap_2()
-                .child(label("pcb-display-layer", format!("표시 층 {active} · 그림에서 방향키로 전환")))
+                .child(label("pcb-layer-heading", "Gerber 교환 · 원본 층과 제조 파일".to_owned()))
                 .child(label("pcb-layer-count", count)))
-            .child(label("pcb-layer-heading", "Gerber 교환 · 원본 층과 제조 파일".to_owned()))
             .child(mapping);
-        gerber::layout(correspondence, picture, active_file, files, &self.pcb.picture, find)
+        gerber::layout(correspondence, picture, active, active_file, files, &self.pcb.picture, find)
     }
 
     /// @brief 실제 파일 대응과 극성을 원래 항목에 묶고 접근성 이름에 선택 상태를 포함한다.

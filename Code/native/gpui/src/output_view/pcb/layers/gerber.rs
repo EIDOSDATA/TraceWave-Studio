@@ -7,6 +7,10 @@ fn describe_file(link: &mapping::Pair, files: &[Value]) -> Option<String>
 {
     let name = &link.path;
     let file = files.get(link.file_index)?;
+    if file["Path"].as_str() != Some(name.as_str())
+    {
+        return None;
+    }
     let (role, polarity) = cam::cam_file_attributes(file);
     Some(format!("{name} · {role} · {polarity}"))
 }
@@ -26,10 +30,15 @@ fn receiver_warning(files: &[Value]) -> Option<String>
 
 /// @brief 폭이 충분하면 왼쪽에 대응표, 오른쪽에 현재 층을 두고 좁은 창에서는 행을 나눈다.
 pub(super) fn layout(
-    mut mapping: Div, picture: Option<Stateful<Div>>, active: Option<&mapping::Pair>, files: &[Value],
+    mut mapping: Div, picture: Option<Stateful<Div>>, layer: &str, active: Option<&mapping::Pair>, files: &[Value],
     focus: &FocusTarget, find: Option<Div>,
 ) -> Div
 {
+    let display = || label("pcb-display-layer", format!("표시 층 {layer}"));
+    if picture.is_none()
+    {
+        mapping = mapping.child(display());
+    }
     if let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
     {
         let (role, polarity) = cam::cam_file_attributes(file);
@@ -42,9 +51,14 @@ pub(super) fn layout(
         {
             let file = active.and_then(|pair| describe_file(pair, files))
                 .unwrap_or_else(|| "표시 층의 파일 대응 미확정".to_owned());
+            // 대응표가 그림 위로 넘어가는 작은 창에서도 층 이름과 파일의 역할·극성을 함께 읽는다.
+            let caption = div().min_w_0().flex().flex_wrap().items_center().justify_between()
+                .gap_x_2().gap_y_1().px_1().bg(rgb(0xe7f1ff))
+                .child(display().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0x133d72)))
+                .child(label("pcb-gerber-active-file", file).text_color(rgb(0x1157b3)));
             let preview = div().min_w_0().flex().flex_col().gap_1()
                 .child(picture)
-                .child(label("pcb-gerber-active-file", file).p_1().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)))
+                .child(caption)
                 .when_some(find, |column, button| column.child(button));
             row.child(preview.flex_basis(px(272.)).flex_grow(2.))
         });
@@ -91,6 +105,29 @@ mod tests
         assert_eq!(current_file(&meta,&files),None);
         meta["view_layer_id"] = json!(bottom);
         assert_eq!(current_file(&meta,&files).as_deref(),Some("bottom.gbr · Copper,L2,Bot · 양 극성"));
+    }
+
+    /// @brief 선택된 파일 이름이 바뀌면 같은 순번의 다른 역할과 극성을 현재 그림에 붙이지 않는다.
+    #[test]
+    fn preview_rejects_a_replaced_file_at_the_same_position()
+    {
+        let link = mapping::Pair
+        {
+            layer: Uuid::from_u128(1), layer_index: 2, file_index: 0, path: "mask.gbr".to_owned(),
+        };
+        let replacement = json!({"Path":"top.gbr","FileFunction":"Copper,L1,Top","FilePolarity":"Positive"});
+        assert_eq!(describe_file(&link, &[replacement]), None);
+        assert_eq!(describe_file(&link, &[]), None);
+    }
+
+    /// @brief 144 DPI, 앱 125%의 세로 배치에서 그림, 층과 파일 한 줄, 찾기와 전층 범위 한 줄을 함께 노출한다.
+    #[test]
+    fn gerber_preview_and_both_caption_rows_fit_above_the_dock()
+    {
+        let available = px(435. - 2. * 9.);
+        let rows = px(42. + 58. + 2. * 8.);
+        assert!(px(PREVIEW_HEIGHT) * 1.5 + rows <= available);
+        assert!(px(PREVIEW_HEIGHT) * 1.5 + rows + px(2. * 7.) > available);
     }
 
     /// @brief XNC 없는 기판에는 드릴 파일을 만들어 표시하지 않고 묶음 판정도 추정하지 않는다.
