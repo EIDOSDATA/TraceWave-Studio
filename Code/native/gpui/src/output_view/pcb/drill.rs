@@ -102,6 +102,8 @@ impl OutputView
             {
                 return Ok(None);
             }
+            // Tab으로 이미 초점을 둔 행도 Enter로 확정하면 상세 위치가 바뀐다.
+            view.pcb.drill.items[index % PAGE].reveal_after_layout(&view.paper_area);
             Ok(view.drill_focus())
         })
     }

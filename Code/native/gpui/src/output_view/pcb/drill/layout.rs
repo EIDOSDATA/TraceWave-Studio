@@ -1,29 +1,42 @@
 //! @brief 드릴 행을 선택하고 그 객체의 관통 범위와 제조 파일에서 읽을 수 있는 값을 대조한다.
 
-use super::{OutputView, PAGE, Workspace, cam::mm, position, rows, values};
+use super::{OutputView, PAGE, Value, Workspace, cam::mm, position, rows, values};
 use crate::workspace::{control_frame_base, label, section_title};
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 
-/// @brief 좁은 작업대에서도 각 열 안에서만 내용을 줄바꿈한다.
+/// @brief 비도금 파일의 확장자가 한 글자만 다음 줄로 넘어가지 않도록 파일 칸에 폭을 더 준다.
 fn columns(cells: [Div; 5]) -> Div
 {
-    div().min_w_0().w_full().grid().grid_cols(12).gap_1().items_center()
-        .children(cells.into_iter().zip([3, 2, 3, 2, 2]).map(|(cell, span)|
+    div().min_w_0().w_full().grid().grid_cols(24).gap_1().items_center()
+        .children(cells.into_iter().zip([6, 4, 5, 5, 4]).map(|(cell, span)|
         {
             cell.min_w_0().col_span(span)
         }))
 }
 
+/// @brief 선택한 행 아래에 관통 방향과 원본 도금, 실제 파일의 좌표 및 전층 생성 여부를 함께 표시한다.
+fn selected_details(row: &Value, can_build: bool) -> Div
+{
+    let status = if can_build { "전층 묶음 생성 전" } else { "전층 묶음 생성 차단" };
+    div().min_w_0().w_full().flex().flex_col().px_2().py_1().bg(rgb(0xf0f5fc))
+        .child(div().flex().flex_wrap().items_center().justify_between().gap_x_2()
+            .child(label("pcb-drill-range", values::span(row)).text_xs())
+            .child(label("pcb-drill-inline-wall", values::wall(row)).text_xs()))
+        .child(label("pcb-drill-route", values::path(row)).text_xs().text_color(rgb(0x133d72)))
+        .child(label("pcb-drill-mode", format!("XNC와 Excellon · 기판 원점 · mm · 도금별 분리 · {status}")).text_xs()
+            .when(!can_build, |line| line.bg(rgb(0xffefed)).text_color(rgb(0x91251e))))
+}
+
 impl OutputView
 {
-    /// @brief 전체 목록과 공구 미정 건수를 숨기지 않고, 선택한 객체의 조건은 오른쪽에 따로 표시한다.
+    /// @brief 선택한 가공 조건은 행과 함께 표시하고 원본 식별자와 파일 역할은 속성에서도 읽는다.
     pub(in crate::output_view::pcb) fn drill_rows(&self, cx: &mut Context<Workspace>) -> Div
     {
         let drills = rows(&self.preview["desktop_cam"]["drills"]);
         let total = drills.len();
         let heading = div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("드릴 교환"))
-            .child(label("pcb-drill-heading", "행을 선택해 오른쪽에서 원본 공구와 완성 치수를 비교하세요.".to_owned()));
+            .child(label("pcb-drill-heading", "행을 선택해 공구 지름과 완성 치수, 도금 두께를 비교하세요.".to_owned()));
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_1().child(heading);
         let Some(current) = position(drills, self.pcb.drill.page.selected) else
         {
@@ -34,7 +47,7 @@ impl OutputView
             .role(Role::Group).aria_label("드릴 원본과 형식 검토").w_full().min_w_0()
             .flex().flex_col().border_1().border_color(rgb(0xd5deea))
             .child(div().px_2().py_1().bg(rgb(0xe8edf4)).child(columns(
-                ["원본 객체", "도금", "공구와 완성 치수", "출력 파일", "검토"].map(|heading| div().child(heading)))));
+                ["원본 객체", "도금", "공구·완성 치수", "출력 파일", "검토"].map(|heading| div().child(heading)))));
         for (index, row) in drills.iter().enumerate().skip(start).take(PAGE)
         {
             let mut name = values::description(row);
@@ -67,21 +80,16 @@ impl OutputView
                 .focus(|cell| cell.border_color(rgb(0x1464ce)).bg(rgb(0xd3e6ff)))
                 .child(columns(cells));
             let select = self.drill_action(button, index, cx);
-            table = table.child(self.pcb.drill.items[index % PAGE].track(select));
+            let focus = &self.pcb.drill.items[index % PAGE];
+            let entry = div().min_w_0().w_full().flex().flex_col()
+                .child(select.track_focus(&focus.handle()))
+                .when(index == current, |entry| entry.child(selected_details(row, self.preview["can_build"] == true)));
+            table = table.child(focus.track_input(entry));
         }
-        let selected = &drills[current];
         let pth = drills.iter().filter(|row| row["plating"] == "plated").count();
         let npth = drills.iter().filter(|row| row["plating"] == "unplated").count();
         let slots = drills.iter().filter(|row| row["kind"] == "capsule").count();
         let unknown = drills.iter().filter(|row| !row["tool_diameter_mm"].is_number()).count();
-        let status = if self.preview["can_build"] == true
-        {
-            "전층 묶음 생성 전"
-        }
-        else
-        {
-            "전층 묶음 생성 차단"
-        };
         let visit = self.visit.id();
         let page = self.pcb.drill.page.id;
         let controls = div().id(format!("pcb-drill-controls-{visit}-{page}"))
@@ -89,10 +97,7 @@ impl OutputView
             .when(total > PAGE, |group| group.child(self.drill_pages(start, total, cx)));
         panel = panel.child(controls)
             .child(label("pcb-drill-count", format!(
-                "드릴 {total}개 · PTH {pth}개 · NPTH {npth}개 · 슬롯 {slots}개 · 공구 미정 {unknown}개")))
-            .child(label("pcb-drill-mode", format!("XNC와 Excellon · 기판 원점 · mm · 도금별 분리 · {status}")))
-            .child(label("pcb-drill-range", values::span(selected)))
-            .child(label("pcb-drill-route", values::path(selected)));
+                "드릴 {total}개 · PTH {pth}개 · NPTH {npth}개 · 슬롯 {slots}개 · 공구 미정 {unknown}개")));
         panel.child(label("pcb-drill-dimensions",
             "XNC에 완성 지름과 슬롯 폭을 기록합니다. 원본의 공구 지름과 도금 두께는 조건 파일에 보존합니다.".to_owned())
             .p_2().bg(rgb(0xfff6e8)))
@@ -109,20 +114,12 @@ impl OutputView
         let row = &drills[index];
         let name = row["name"].as_str().unwrap_or("홀");
         let id = row["id"].as_str().unwrap_or("식별자 미기록");
-        let wall = if row["plating"] == "unplated"
-        {
-            "비도금".to_owned()
-        }
-        else
-        {
-            mm(&row["plating_thickness_mm"])
-        };
         div().min_w_0().flex().flex_col().gap_1()
             .child(section_title("선택한 드릴").text_sm().p_2().bg(rgb(0xf4f7fb)))
             .child(label("pcb-drill-selected", format!("{name} · {}", values::plating(row))))
             .child(label("pcb-drill-tool", format!("원본 공구 지름 {}", mm(&row["tool_diameter_mm"]))))
             .child(label("pcb-drill-finished", values::finished(row)))
-            .child(label("pcb-drill-wall", format!("원본 도금 두께 {wall}")))
+            .child(label("pcb-drill-wall", values::wall(row)))
             .child(label("pcb-drill-file", values::destination(row)))
             .child(label("pcb-drill-source-id", format!("원본 객체 {id}")))
             .child(label("pcb-drill-scope",

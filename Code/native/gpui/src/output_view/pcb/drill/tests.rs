@@ -29,6 +29,37 @@ fn drill_route_separates_tool_wall_and_finished_width()
     assert_eq!(values::check(&row), "직선 슬롯");
 }
 
+/// @brief 행과 속성의 도금 두께는 공구 지름이나 XNC 완성 폭으로 보충하지 않는다.
+#[test]
+fn selected_wall_distinguishes_unspecified_and_unplated_drills()
+{
+    let mut slot = json!({"kind":"capsule","plating":"plated","tool_diameter_mm":0.46,
+        "finished_width_mm":0.4,"output":{"finished_width_mm":0.4}});
+    assert_eq!(values::wall(&slot), "원본 도금 두께 미정");
+    slot["plating_thickness_mm"] = json!(0.03);
+    assert_eq!(values::wall(&slot), "원본 도금 두께 0.03 mm");
+    slot["plating"] = json!("unplated");
+    assert_eq!(values::wall(&slot), "원본 도금 두께 비도금");
+}
+
+/// @brief 마지막 쪽의 첫 행에 선택을 두고 다음 행에 초점만 이동할 때에는 슬롯의 원본을 유지한다.
+#[test]
+fn last_page_keeps_the_slot_until_the_via_is_selected()
+{
+    let drills: Vec<_> = (1..=PAGE + 2).map(|id| json!({"id":Uuid::from_u128(id as u128)})).collect();
+    let slot = Uuid::from_u128((PAGE + 1) as u128);
+    let via = Uuid::from_u128((PAGE + 2) as u128);
+    let mut page = Page::default();
+    let previous = page.id;
+    assert!(page.select(previous, &drills, PAGE, slot));
+    let last = page.id;
+    assert!(!page.select(previous, &drills, PAGE + 1, via));
+    assert_eq!(position(&drills, page.selected), Some(PAGE));
+    assert!(page.select(last, &drills, PAGE + 1, via));
+    assert_eq!(page.id, last);
+    assert_eq!(position(&drills, page.selected), Some(PAGE + 1));
+}
+
 /// @brief 공구가 비어 있는 NPTH는 완성 지름을 공구로 읽지 않으며 부분 관통에는 출력 파일을 가정하지 않는다.
 #[test]
 fn drill_missing_values_and_partial_span_never_invent_an_output()

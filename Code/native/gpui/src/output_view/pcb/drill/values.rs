@@ -13,6 +13,20 @@ pub(super) fn plating(row: &Value) -> &'static str
     }
 }
 
+/// @brief 원본 도금 두께만 읽고 비도금과 두께 미정을 구분한다.
+pub(super) fn wall(row: &Value) -> String
+{
+    let value = if row["plating"] == "unplated"
+    {
+        "비도금".to_owned()
+    }
+    else
+    {
+        mm(&row["plating_thickness_mm"])
+    };
+    format!("원본 도금 두께 {value}")
+}
+
 /// @brief 슬롯의 완성 폭과 양 끝을 포함한 전체 길이를 각각 보존한다.
 pub(super) fn finished(row: &Value) -> String
 {
