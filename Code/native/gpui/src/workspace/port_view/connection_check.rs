@@ -3,8 +3,9 @@
 use super::{Workspace, control, label, named_control, rows, section_title, text, uuid};
 use super::FocusTarget;
 use crate::result_view::table_with_spans;
-use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -33,18 +34,38 @@ fn assessment(report: &Value) -> &'static str
     }
 }
 
+/// @brief 저장이 끝난 뒤에는 같은 개정을 다시 저장하도록 안내하지 않는다.
+fn previous_notice(clean: bool) -> &'static str
+{
+    if clean
+    {
+        "이전 기록입니다. 현재 단자의 연결을 다시 검사하세요."
+    }
+    else
+    {
+        "이전 기록입니다. 변경을 저장한 뒤 연결을 다시 검사하세요."
+    }
+}
+
 pub(super) struct ConnectionCheck
 {
     scope: usize,
     reports: BTreeMap<(Uuid, usize), Value>,
     focus: FocusTarget,
+    reveal: Cell<Option<(Uuid, Uuid)>>,
 }
 
 impl ConnectionCheck
 {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { scope: 0, reports: BTreeMap::new(), focus: FocusTarget::port(94, window, cx) }
+        Self { scope: 0, reports: BTreeMap::new(), focus: FocusTarget::port(94, window, cx), reveal: Cell::new(None) }
+    }
+
+    /// @brief 방금 저장한 포트와 개정에만 이전 판정 안내를 한 번 연결한다.
+    pub(super) fn after_save(&self, port: Uuid, revision: Uuid)
+    {
+        self.reveal.set(Some((port, revision)));
     }
 
     /// @brief 아직 검사하지 않은 범위, 과거 검사와 현재의 미평가를 서로 구별한다.
@@ -61,12 +82,14 @@ impl ConnectionCheck
             };
             (format!("port-connection-overview-{key}"), vec![name.to_owned(), state.to_owned()])
         }).collect();
-        table_with_spans("port-connection-overview", "포함 범위별 양단 연결", &["도체 범위", "실제 DC 연결"], &[1, 1], items)
+        table_with_spans("port-connection-overview", "포함 범위별 양단 연결", &["도체 범위", "DC 판정"], &[1, 1], items)
     }
 
     pub(super) fn render(&self, port: &Value, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         let report = uuid(&port["id"]).and_then(|id| self.reports.get(&(id, self.scope)));
+        let current = clean && report.is_some_and(|item| current_report(item, port, saved, SCOPES[self.scope].0));
+        let reveal = self.reveal.take().is_some_and(|pair| clean && !current && Some(pair) == uuid(&port["id"]).zip(uuid(saved)));
         let choices = SCOPES.into_iter().enumerate().map(|(index, (key, title))| {
             let selected = self.scope == index;
             named_control(format!("port-connection-scope-{key}"), title, 91 + index as isize)
@@ -83,7 +106,7 @@ impl ConnectionCheck
         });
         let panel = div().flex().flex_col().gap_2().child(section_title("양단 전기 연결"))
             .child(label("port-connection-policy", "도면의 접촉이나 기대 연결만으로 전기적 연결을 확정하지 않습니다.".to_owned()))
-            .child(self.overview(port, saved, clean))
+            .when(current || report.is_none(), |panel| panel.child(self.overview(port, saved, clean)))
             .child(expectation_list(&port["connection_expectations"], "port-expectations", "기대 연결"))
             .child(div().flex().flex_wrap().gap_2().children(choices)
                 .when(clean, |row| row.child(control("port-connection-run", "양단 DC 연결 검사", 93)
@@ -92,16 +115,15 @@ impl ConnectionCheck
         {
             return panel.child(label("port-terminal-check-state", "양단 DC · 미평가".to_owned()));
         };
-        let current = clean && current_report(report, port, saved, SCOPES[self.scope].0);
         let assessment = assessment(report);
         let (kind, title) = if current { ("검사 개정", "양단 DC") } else { ("이전 검사 개정", "이전 양단 DC") };
-        panel.child(self.focus.track_section(div().id("port-connection-report").accessibility_id("port-connection-report")
+        let result = self.focus.track_section(div().id("port-connection-report").accessibility_id("port-connection-report")
             .role(Role::Group).aria_label("급전 양단 전기 연결 검사 결과")
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("port-terminal-check-state", format!("{title} · {assessment}")))
-            .when(!current, |panel| panel.child(label("port-connection-outdated",
-                "현재 단자에 적용할 수 없는 이전 기록입니다. 저장 후 다시 검사하십시오.".to_owned())))
+            .when(!current, |panel| panel.child(label("port-connection-outdated", previous_notice(clean).to_owned()))
+                .child(self.overview(port, saved, clean)))
             .child(label("port-connection-revision", format!("{kind} {} · {}", text(&report["revision_id"]), SCOPES[self.scope].1)))
             .child(label("port-connection-reason", text(&report["reason"]).to_owned()))
             .children(["신호", "반환"].into_iter().enumerate().map(|(index, title)| {
@@ -112,7 +134,19 @@ impl ConnectionCheck
                     .when(!ids.is_empty(), |row| row.child(label(format!("port-connection-component-{index}"),
                         format!("{title} 연결 성분 · {}개 도체", ids.len()))))
             }))
-            .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결")))))
+            .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결"))));
+        // 도면의 저장 후 초점은 유지한다. 단자 패널만 이전 판정과 재검사 표의 시작 위치로 이동한다.
+        let workspace = cx.weak_entity();
+        panel.child(div().child(result).when(reveal, |result| result.on_children_prepainted(move |bounds, window, cx|
+        {
+            let (Some(workspace), Some(row)) = (workspace.upgrade(), bounds.first()) else { return };
+            let view = workspace.read(cx);
+            let Some(scroll) = view.inspection_scroll(window.viewport_size().width) else { return };
+            let mut offset = scroll.offset();
+            offset.y += scroll.bounds().top() + px(6.) - row.top();
+            scroll.set_offset(offset);
+            window.on_next_frame(|window, _| window.refresh());
+        })))
     }
 }
 
@@ -121,6 +155,18 @@ mod tests
 {
     use super::*;
     use serde_json::json;
+
+    /// @brief 적용과 저장 사이의 안내만 저장을 요구하며 이전 판정을 현재 상태로 바꾸지 않는다.
+    #[test]
+    fn saved_previous_assessment_requires_a_new_check_only()
+    {
+        for clean in [false, true]
+        {
+            let message = previous_notice(clean);
+            assert!(message.contains("이전 기록") && message.contains("다시 검사"));
+            assert_eq!(message.contains("저장"), !clean);
+        }
+    }
 
     /// @brief 기대 선언이 있어도 미평가를 유지하고 순서·범위·개정·포트가 바뀌면 예전 결과만 남긴다.
     #[test]

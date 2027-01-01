@@ -90,16 +90,17 @@ impl TerminalPreview
     {
         let id = "board-terminal-draft";
         div().id(id).accessibility_id(id).role(Role::Label).aria_value(self.accessible_name())
-            .min_w_0().flex().items_center().gap_3().text_sm().text_color(rgb(0x425970))
+            .min_w_0().flex().items_center().gap_2().text_xs().text_color(rgb(0x425970))
             .child(div().flex_none().when(self.duplicate, |text| text.text_color(rgb(WARNING))).child(self.status()))
-            .children(self.sides.iter().enumerate().map(|(index, terminal)|
+            .child(div().min_w_0().flex_1().flex().flex_col().gap_1()
+                .children(self.sides.iter().enumerate().map(|(index, terminal)|
             {
                 let color = if self.duplicate { WARNING } else { INK[index] };
-                div().min_w_0().flex_1().flex().items_center().gap_1()
+                div().min_w_0().flex().items_center().gap_1()
                     .child(div().flex_none().rounded(px(3.)).px_1().bg(rgb(color)).text_color(rgb(0xffffff))
                         .child(ROLES[index]))
                     .child(div().truncate().min_w_0().child(terminal.title.clone()))
-            }))
+            })))
     }
 
     /// @brief 실제 도체 윤곽 위에만 표식을 붙이며 전기적 연결이나 급전 좌표를 추정하지 않는다.

@@ -116,6 +116,11 @@ impl PortView
                 {
                     self.selected = Some(pending.port);
                 }
+                if self.section == Section::Terminals && self.selected == Some(pending.port)
+                    && uuid(&report["revision_id"]) == Some(pending.revision)
+                {
+                    self.connection.after_save(pending.port, pending.revision);
+                }
             }
             self.review_open = false;
             self.sources.reset();

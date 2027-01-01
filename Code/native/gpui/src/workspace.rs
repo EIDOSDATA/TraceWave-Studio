@@ -704,14 +704,14 @@ impl Workspace
         let terminals = self.port_view.as_ref().and_then(port_view::PortView::draft_terminals)
             .map(|ids| drawing.terminal_preview(ids, &visibility));
         let mut description = format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}");
-        let caption = if let Some(pair) = &terminals
+        let (legend, caption) = if let Some(pair) = &terminals
         {
             description.push_str(&format!(" · {}", pair.accessible_name()));
-            pair.legend()
+            (Some(pair.legend()), None)
         }
         else
         {
-            label("selected-conductor", selected_label)
+            (None, Some(label("selected-conductor", selected_label)))
         };
         description.push_str(" · 휠로 포인터 위치 확대와 축소 · 가운데 단추로 화면 이동");
         let key_hint = self.board_edit.key_hint(window, &mut description, self.can_type_geometry_coordinate());
@@ -728,6 +728,8 @@ impl Workspace
                 .children(key_hint)
                 .when_some(self.board_view_button(cx), |row, button| row.child(button)))
             .child(action_bar)
+            // 단자 번호와 이름도 도구와 함께 먼저 배치해 실제 남은 높이만 도면에 할당한다.
+            .children(legend)
             .child(area
                 .when(self.board_focus.active, |area| area.flex().flex_col().flex_1().min_h(height))
                 .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
@@ -804,7 +806,7 @@ impl Workspace
                         paint_checked_location(window, projection.apply(location));
                     }
                 }).size_full())).children(self.board_feedback(unit)))
-            .child(caption)
+            .children(caption)
             .when_some(checked_point, |board, [x, y]| board.child(label("board-checked-location",
                 format!("검사 위치 · X {:.4} {symbol} · Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y)))))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
