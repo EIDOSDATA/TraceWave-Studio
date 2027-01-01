@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// @brief 긴 원본 파일명은 제목 안에서 줄을 넘기되, 접근성 이름은 역할과 전체 파일명을 유지한다.
+fn reader_title(title: String) -> gpui::Stateful<Div>
+{
+    section_title(title).accessibility_id("geometry-source-reader-title").text_sm().min_w_0().max_w_full()
+}
+
 impl Reader
 {
     /// @brief 원문 종류와 현재 범위를 초점이 돌아오는 제목에 넣고 실패 시 열람과 저장을 막는다.
@@ -22,7 +28,7 @@ impl Reader
         {
             let (message, action, hint) = failure.instructions();
             let title = format!("{message} · {}", file.title());
-            let heading = heading.aria_label(title.clone()).bg(rgb(0xffeeee)).child(section_title(title).text_sm());
+            let heading = heading.aria_label(title.clone()).bg(rgb(0xffeeee)).child(reader_title(title));
             let recover = frame.bind(control("geometry-source-recover", action, 58), cx,
                 |workspace, window, cx| workspace.recheck_source(None, window, cx));
             return panel.child(self.focus.track_section(heading)).children(notice)
@@ -34,7 +40,7 @@ impl Reader
         let state = "봉인 원문 SHA-256 일치";
         let location = lines.map_or_else(|| title.clone(), |lines| format!("{title} · {}", lines.label()));
         let heading = heading.aria_label(format!("{location} · {state}")).bg(rgb(0xeaf3ff))
-            .child(section_title(title).text_sm())
+            .child(reader_title(title))
             .when_some(lines, |bar, lines| bar.child(label("geometry-source-lines", lines.label())))
             .child(div().flex_1())
             .child(state);

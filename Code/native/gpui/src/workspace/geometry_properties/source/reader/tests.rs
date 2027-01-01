@@ -12,6 +12,15 @@ fn copper() -> Document
     Document::checked(None, "검수.zip".into(), "top_copper", review)
 }
 
+/// @brief 화면 너비를 넘는 원문 PDF도 사용자가 붙인 사본 이름 대신 확장자까지 원래 제목에 남긴다.
+#[test]
+fn long_pdf_heading_keeps_the_original_file_name()
+{
+    let name = "NORDIC_NWP008__nWP008_4_printed_monopole_antenna_for_2.45_GHz.pdf";
+    let file = Document::checked(None, "출처 원문.pdf".into(), "pdf", json!({"file_name": name}));
+    assert_eq!(file.title(), format!("원문 PDF · {name}"));
+}
+
 /// @brief 복원된 같은 파일에서는 줄을 유지하고 외부 저장 사본은 자동으로 이어받지 않는다.
 #[test]
 fn identical_source_keeps_its_position_after_recheck()
