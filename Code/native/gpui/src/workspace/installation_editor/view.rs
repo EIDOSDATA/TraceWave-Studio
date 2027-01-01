@@ -19,11 +19,12 @@ impl InstallationEditor
         let dialog = div().id("installation-editor").accessibility_id("installation-editor")
             .role(Role::Dialog).aria_label("설치 조건").w_full().flex_1().min_h_0().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::installation_key));
-        if let Some(action) = self.departure
+        if let Some((action, id)) = self.departure
         {
-            return dialog.child(self.confirmation(action, cx));
+            return dialog.child(self.confirmation(action, id, cx));
         }
         let width = window.viewport_size().width;
+        let narrow = width < px(1024.);
         let issue = self.issue(cx);
         let error = match (&self.error, &issue)
         {
@@ -34,16 +35,17 @@ impl InstallationEditor
         };
         let center = match &self.review
         {
-            Some(review) => self.comparison(review),
+            Some(review) => self.comparison(review, narrow),
             None => self.draft.form(width < px(620.), issue.as_ref().map(|issue| issue.key)),
         };
         let choices = self.scenarios(cx);
         let editor = panel().child(center);
         let details = panel().child(self.diagnosis()).child(self.board());
         let row = div().w_full().flex().gap_3().items_start();
-        let content = if width < px(1024.)
+        let content = if narrow
         {
-            row.flex_col().child(choices.w_full()).child(editor.w_full())
+            let (first, second) = if self.review.is_some() { (editor, choices) } else { (choices, editor) };
+            row.flex_col().child(first.w_full()).child(second.w_full())
                 .child(details.w_full()).child(panel().w_full().child(self.sources()))
         }
         else
@@ -60,7 +62,8 @@ impl InstallationEditor
         };
         dialog.child(crate::heading("installation-title", "기판 설치 조건".into()))
             .child(label("installation-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
-            .child(div().id("installation-scroll").w_full().min_h_0().flex_1().pr_2()
+            .child(div().id("installation-scroll").accessibility_id("installation-scroll")
+                .role(Role::Group).aria_label("설치 시나리오와 조건").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))
             .child(div().id("installation-status").accessibility_id("installation-status")
                 .role(Role::Status).aria_label(status.clone()).text_sm().child(status))
@@ -117,10 +120,12 @@ impl InstallationEditor
             control("installation-save", "설치 조건 저장", 40)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.save_installation(window, cx)))
         }
-        else if self.review.is_some()
+        else if let Some(review) = &self.review
         {
-            control("installation-apply", "검토한 변경 적용", 40)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_installation(window, cx)))
+            let command = review.command;
+            named_control(format!("installation-apply-{command}"), "검토한 변경 적용", 40)
+                .accessibility_id("installation-apply")
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.apply_installation(command, window, cx)))
         }
         else
         {
@@ -131,12 +136,15 @@ impl InstallationEditor
             .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)));
         if self.applied.is_none()
         {
-            if self.review.is_some()
+            if let Some(review) = &self.review
             {
-                bar = bar.child(control("installation-edit", "입력으로 돌아가기", 41)
-                    .on_click(cx.listener(|workspace, _, window, cx|
+                let command = review.command;
+                bar = bar.child(named_control(format!("installation-edit-{command}"), "입력으로 돌아가기", 41)
+                    .accessibility_id("installation-edit")
+                    .on_click(cx.listener(move |workspace, _, window, cx|
                     {
                         if let Some(editor) = &mut workspace.installation_editor
+                            && editor.review.as_ref().is_some_and(|review| review.command == command)
                         {
                             editor.edit_review(window, cx);
                         }

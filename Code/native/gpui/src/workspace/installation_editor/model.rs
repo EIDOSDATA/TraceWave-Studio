@@ -37,7 +37,7 @@ pub(super) struct Source
 pub(super) struct Review
 {
     revision: Uuid,
-    command: Uuid,
+    pub(super) command: Uuid,
     scenario: Uuid,
     changes: Value,
     pub fields: Fields,
@@ -147,16 +147,30 @@ impl Review
     /// @brief 입력 표기 대신 코어의 검토 결과를 저장 당시 값과 대조해 첫 변경 칸을 찾는다.
     pub(super) fn first_change(&self, source: &Source) -> Option<&'static str>
     {
-        KEYS.into_iter().find(|key|
+        KEYS.into_iter().find(|key| self.changed(source, key))
+    }
+
+    /// @brief 좁은 창의 검토표는 바뀐 값을 입력 순서대로 앞에 모은다.
+    pub(super) fn comparison_keys(&self, source: &Source, narrow: bool) -> [&'static str; KEYS.len()]
+    {
+        let mut order = KEYS;
+        if narrow
         {
-            if *key == "name"
-            {
-                return self.report["name"] != source.report["name"];
-            }
-            let before = field(&source.report, key).map(|row| &row["value"]);
-            let after = field(&self.report, key).map(|row| &row["value"]);
-            before != after
-        })
+            order.sort_by_key(|key| !self.changed(source, key));
+        }
+        order
+    }
+
+    /// @brief 입력 복귀와 검토표의 순서에 같은 값 비교를 사용한다.
+    fn changed(&self, source: &Source, key: &str) -> bool
+    {
+        if key == "name"
+        {
+            return self.report["name"] != source.report["name"];
+        }
+        let before = field(&source.report, key).map(|row| &row["value"]);
+        let after = field(&self.report, key).map(|row| &row["value"]);
+        before != after
     }
 
     /// @brief 동일 명령의 재전송은 코어가 이미 게시한 개정의 영수증으로 처리한다.

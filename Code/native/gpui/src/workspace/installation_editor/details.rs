@@ -62,7 +62,7 @@ pub(super) fn part_status(selection: &Value, part: &Value) -> String
 impl InstallationEditor
 {
     /// @brief 저장한 값과 코어가 확인한 값을 비교하고 변경된 항목만 강조한다.
-    pub(super) fn comparison(&self, review: &Review) -> Div
+    pub(super) fn comparison(&self, review: &Review, narrow: bool) -> Div
     {
         let title = if self.applied.is_some()
         {
@@ -72,9 +72,18 @@ impl InstallationEditor
         {
             "설치 조건 변경 검토"
         };
+        let order = review.comparison_keys(&self.source, narrow);
+        let heading = if narrow
+        {
+            format!("{title} · {}", self.source.fields.values["name"])
+        }
+        else
+        {
+            title.to_owned()
+        };
         div().w_full().flex().flex_col().gap_2()
-            .child(section_title(title))
-            .children(KEYS.into_iter().map(|key|
+            .child(section_title(heading))
+            .children(order.into_iter().map(|key|
             {
                 let before = display(&self.source.report, key);
                 let after = display(&review.report, key);

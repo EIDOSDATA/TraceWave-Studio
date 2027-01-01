@@ -14,6 +14,12 @@ pub(super) enum Departure
     Window,
 }
 
+/// @brief 같은 목적지라도 다시 연 확인창은 앞선 창의 응답을 받지 않는다.
+pub(super) fn take_pending(pending: &mut Option<(Departure, Uuid)>, id: Uuid) -> Option<Departure>
+{
+    pending.take_if(|(_, current)| *current == id).map(|(action, _)| action)
+}
+
 impl InstallationEditor
 {
     /// @brief 미저장 개정을 보존하며 적용 전의 입력은 확인을 거쳐 버린다.
@@ -49,14 +55,14 @@ impl InstallationEditor
             return false;
         }
         self.resume = self.draft.focused_key(window);
-        self.departure = Some(action);
+        self.departure = Some((action, Uuid::new_v4()));
         self.stay_focus.focus(window, cx);
         cx.notify();
         true
     }
 
     /// @brief 현재 선택한 시나리오와 입력을 버린 뒤 이동할 곳을 명시한다.
-    pub(super) fn confirmation(&self, action: Departure, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn confirmation(&self, action: Departure, id: Uuid, cx: &mut Context<Workspace>) -> Div
     {
         let title = match action
         {
@@ -82,13 +88,14 @@ impl InstallationEditor
             .child(section_title("적용하지 않은 설치 조건이 있습니다"))
             .child(label("installation-leave-warning", "버린 입력은 되살릴 수 없습니다. 저장된 설치 조건과 활성 환경은 유지됩니다.".to_owned()))
             .child(details)
-            .child(div().flex_none().flex().flex_wrap().gap_2()
+            .child(div().id(format!("installation-confirm-{id}")).flex_none().flex().flex_wrap().gap_2()
                 .child(control("installation-stay", "계속 편집", 1).track_focus(&self.stay_focus)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_installation(window, cx))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.keep_installation(id, window, cx))))
                 .child(control("installation-discard", title, 2)
-                    .on_click(cx.listener(|workspace, _, window, cx|
+                    .on_click(cx.listener(move |workspace, _, window, cx|
                     {
-                        if let Some(action) = workspace.installation_editor.as_mut().and_then(|editor| editor.departure.take())
+                        if let Some(action) = workspace.installation_editor.as_mut()
+                            .and_then(|editor| take_pending(&mut editor.departure, id))
                         {
                             workspace.resume_installation(action, window, cx);
                         }
@@ -114,11 +121,11 @@ impl Workspace
     }
 
     /// @brief 이탈을 취소하면 확인 전에 작성한 값과 검토 결과를 유지한다.
-    fn keep_installation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn keep_installation(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(editor) = &mut self.installation_editor
+            && take_pending(&mut editor.departure, id).is_some()
         {
-            editor.departure = None;
             if editor.review.is_some()
             {
                 editor.action_focus.focus(window, cx);
@@ -177,9 +184,9 @@ impl Workspace
         {
             return;
         }
-        if key.key == "escape" && editor.departure.is_some()
+        if key.key == "escape" && let Some((_, id)) = editor.departure
         {
-            self.keep_installation(window, cx);
+            self.keep_installation(id, window, cx);
         }
         else if editor.departure.is_some() || editor.draft.current(cx).is_err()
         {

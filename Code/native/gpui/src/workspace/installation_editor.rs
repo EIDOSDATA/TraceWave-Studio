@@ -44,7 +44,7 @@ pub(super) struct InstallationEditor
     error: Option<String>,
     recheck: Option<&'static str>,
     resume: Option<&'static str>,
-    departure: Option<departure::Departure>,
+    departure: Option<(departure::Departure, Uuid)>,
     return_focus: Option<FocusHandle>,
     from_scenario: bool,
     action_focus: FocusHandle,
@@ -199,7 +199,7 @@ impl Workspace
     }
 
     /// @brief 검토한 시나리오 한 건만 변경한다. 화면 갱신 오류가 나도 중복 적용하지 않는다.
-    fn apply_installation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn apply_installation(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(editor) = &mut self.installation_editor else
         {
@@ -209,7 +209,7 @@ impl Workspace
         {
             return;
         };
-        if editor.applied.is_some() || editor.departure.is_some()
+        if review.command != command || editor.applied.is_some() || editor.departure.is_some()
         {
             return;
         }

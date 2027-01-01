@@ -290,3 +290,50 @@ fn unsupported_external_part_is_not_reported_as_an_em_input()
     let selected = json!({"em_status": [{"section": "part", "id": OTHER, "reason": "unsupported_in_profile"}]});
     assert_eq!(part_status(&selected, &part), "외부 케이스 · 표시 제외 · STEP 포함 · 해석 제외 (미지원)");
 }
+
+/// @brief 취소한 후보 교체 요청과 같은 후보를 재설정하는 새 확인을 서로 바꾸지 않는다.
+#[test]
+fn cancelled_departure_does_not_consume_a_later_reset()
+{
+    use super::departure::{Departure, take_pending};
+    let previous = Uuid::new_v4();
+    let current = Uuid::new_v4();
+    let mut pending = Some((Departure::Reset(OTHER), current));
+    assert!(take_pending(&mut pending, previous).is_none());
+    assert!(take_pending(&mut pending, current) == Some(Departure::Reset(OTHER)));
+    assert!(take_pending(&mut pending, current).is_none());
+}
+
+/// @brief 같은 입력을 반복 검토하거나 습도를 고쳐 검토하면 각 검토의 명령을 별도로 발급한다.
+#[test]
+fn reviewing_again_has_a_distinct_command_even_on_the_same_candidate()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut fields = source.fields.clone();
+    fields.reason = "습도 원문 확인".to_owned();
+    fields.values.insert("humidity", "0.0000".to_owned());
+    let first = source.review(&project, fields.clone()).unwrap();
+    let repeated = source.review(&project, fields.clone()).unwrap();
+    fields.values.insert("humidity", "37.2500".to_owned());
+    let corrected = source.review(&project, fields).unwrap();
+    assert_ne!(first.command, repeated.command);
+    assert_ne!(first.command, corrected.command);
+    assert_eq!(project.head(), source.revision);
+}
+
+/// @brief 수치 영과 직접 적은 미정은 모두 미입력과 구별하고 좁은 창의 첫 두 행에서 대조한다.
+#[test]
+fn compact_review_prioritizes_changed_conditions_in_field_order()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut fields = source.fields.clone();
+    fields.reason = "측정 조건 확인".to_owned();
+    fields.values.insert("humidity", "0.0000".to_owned());
+    fields.values.insert("measurement_calibration", "미정".to_owned());
+    let review = source.review(&project, fields).unwrap();
+    assert_eq!(review.comparison_keys(&source, false), super::model::KEYS);
+    assert_eq!(&review.comparison_keys(&source, true)[..2], &["humidity", "measurement_calibration"]);
+    assert_eq!(review.first_change(&source), Some("humidity"));
+}
