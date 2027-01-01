@@ -8,6 +8,12 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+/// @brief 축약 표시는 확인한 UUID에만 사용하며 전체 식별자는 교환 기준에서 제공한다.
+fn short_id(value: &Value) -> Option<String>
+{
+    uuid(value).map(|id| format!("{:08x}",id.as_fields().0))
+}
+
 pub(super) struct Review
 {
     pub(super) heading: FocusTarget,
@@ -42,14 +48,17 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
 {
     let job = &view.preview["desktop_cam"]["job"];
     let files = rows(&job["FilesAttributes"]);
+    let blocked = files.is_empty() || view.preview["can_build"] != true;
+    let title = if blocked { "제조 파일 묶음 · 생성 전 검토 보류".to_owned() }
+        else { plan::heading("제조 파일 묶음") };
     let heading = div().id("pcb-job-heading").accessibility_id("pcb-job-heading")
-        .role(Role::Group).aria_label("제조 파일 묶음 · 파일과 역할, 생성 및 검수 상태")
+        .role(Role::Group).aria_label(format!("{title} · 파일과 역할, 생성 및 검수 상태"))
         .border_1().border_color(rgb(0xd5deea)).p_2().bg(rgb(0xf4f7fb))
         .focus(|style| style.border_color(rgb(0x1464ce)))
-        .child("제조 파일 묶음 · 생성 전 검토");
+        .child(title);
     let mut body = div().w_full().min_w_0().flex().flex_col().gap_2()
         .child(view.pcb.job.heading.track_section(heading));
-    if files.is_empty() || view.preview["can_build"] != true
+    if blocked
     {
         return body.child(label("pcb-job-review-blocked",
             "이 원본의 제조 파일 목록을 확정하지 못했습니다. 검토 문제를 먼저 확인하십시오.".to_owned()));
@@ -127,16 +136,25 @@ impl OutputView
         });
         div().min_w_0().flex().flex_col().gap_1()
             .child(div().flex().child(state.toggle.track(toggle)))
-            .when(open, |body| body.child(plan::specifications(job,state)))
+            .when(open, |body| body.child(plan::specifications(job,state,self.snapshot.as_ref())))
+    }
+
+    /// @brief 전층 제조 탭에서 연 CAM 기록에만 해당 작업의 식별 정보와 등록 파일을 표시한다.
+    fn job_record(&self) -> Option<&Value>
+    {
+        (self.mode == Mode::Pcb && self.pcb.tab == Tab::Job && self.detail["profile"] == "rfad.exchange.cam/0.1")
+            .then_some(&self.detail)
+    }
+
+    /// @brief 개정이 같은 두 게시 작업도 해시를 확인하는 위치에서 구분한다.
+    pub(in crate::output_view) fn job_record_origin(&self) -> Option<String>
+    {
+        history::origin(self.job_record()?)
     }
 
     /// @brief 과거 기록을 선택했을 때 현재 화면의 적층이나 미리보기 해시를 넣지 않는다.
     pub(in crate::output_view) fn job_artifacts(&self) -> Option<Div>
     {
-        if self.mode != Mode::Pcb || self.pcb.tab != Tab::Job || self.detail["profile"] != "rfad.exchange.cam/0.1"
-        {
-            return None;
-        }
-        Some(history::contents(&self.detail))
+        self.job_record().map(history::contents)
     }
 }

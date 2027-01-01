@@ -284,7 +284,10 @@ impl OutputView
             .on_a11y_action(action, move |_, window, cx| expand(&(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
         let mut evidence = div().id(format!("output-evidence-{visit}")).min_w_0().flex().flex_col().gap_2()
-            .child(div().flex().child(button))
+            .child(div().flex().child(button).when_some(self.job_record_origin(), |row, origin|
+            {
+                row.flex_wrap().gap_2().items_center().child(label("pcb-job-evidence-origin",origin))
+            }))
             .when(open, |view| view
                 .child(label("output-record-revision",format!("개정 {}",item["snapshot"]["revision_id"].as_str().unwrap_or("미기록"))))
                 .child(label("output-record-manifest",format!("매니페스트 SHA-256 {}",

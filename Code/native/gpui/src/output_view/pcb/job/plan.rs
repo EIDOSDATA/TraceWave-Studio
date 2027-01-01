@@ -3,6 +3,21 @@
 use super::*;
 use table::Row;
 
+/// @brief 명세를 펴거나 보존 출력에서 돌아온 직후에도 세 가지 판정을 함께 읽을 수 있게 한다.
+pub(super) fn heading(title: &str) -> String
+{
+    format!("{title} · 생성 전 · 검수 미실행 · 제조 승인 미정")
+}
+
+/// @brief 전체 두께와 현재 봉인 원본을 같은 위치에 표시한다. 적층 합산으로 누락값을 채우지 않는다.
+pub(super) fn board_summary(job: &Value, snapshot: Option<&Value>) -> String
+{
+    let thickness = job["GeneralSpecs"]["BoardThickness"].as_f64()
+        .map_or_else(|| "미기록".to_owned(), |n| format!("{n} mm"));
+    let source = snapshot.and_then(|item| short_id(&item["snapshot_id"])).unwrap_or_else(|| "미기록".to_owned());
+    format!("기판 전체 두께 {thickness} · 봉인 원본 {source}")
+}
+
 /// @brief 기판 치수나 층 수가 없는 경우 임의의 숫자를 채우지 않는다.
 pub(super) fn dimensions(job: &Value) -> Option<String>
 {
@@ -65,18 +80,19 @@ pub(super) fn limits(files: &[Value]) -> Div
 }
 
 /// @brief 적층 이름·역할과 두께는 Job에서 읽으며 사용자 RF 조건은 보존 파일의 범위로 안내한다.
-pub(super) fn specifications(job: &Value, state: &Review) -> Div
+pub(super) fn specifications(job: &Value, state: &Review, snapshot: Option<&Value>) -> Div
 {
+    let title = heading("전층 제조 Job의 적층과 인계 범위");
     let header = div().id("pcb-job-specs").accessibility_id("pcb-job-specs")
-        .role(Role::Group).aria_label("전층 제조 Job의 적층과 인계 범위")
-        .border_1().border_color(rgb(0xd5deea)).p_2().bg(rgb(0xf4f7fb))
+        .role(Role::Group).aria_label(title.clone())
+        .border_1().border_color(rgb(0xd5deea)).px_2().py_1().bg(rgb(0xf4f7fb))
         .focus(|style| style.border_color(rgb(0x1464ce)))
-        .child("전층 제조 Job의 적층과 인계 범위");
+        .child(title);
     let layers = rows(&job["MaterialStackup"]);
     let thickness = |value: &Value| value.as_f64().map_or_else(|| "두께 미기록".to_owned(), |n| format!("{n} mm"));
-    div().min_w_0().flex().flex_col().gap_1()
+    div().min_w_0().flex().flex_col().gap(px(3.))
         .child(state.specs.track_section(header))
-        .child(label("pcb-job-thickness",format!("기판 전체 두께 {}",thickness(&job["GeneralSpecs"]["BoardThickness"]))))
+        .child(label("pcb-job-thickness",board_summary(job,snapshot)))
         .when(layers.is_empty(), |area| area.child(label("pcb-job-stack-empty","적층 명세 미기록".to_owned())))
         .children(layers.iter().enumerate().map(|(index,layer)|
         {

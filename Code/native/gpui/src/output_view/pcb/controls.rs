@@ -147,9 +147,18 @@ impl OutputView
             Tab::Drill => contents.child(self.drill_rows(cx)),
             Tab::Job => contents.child(self.job_rows(cx)),
         };
-        contents.child(label("pcb-review-policy",
-            "표시 층을 바꿔도 출력 대상은 유지됩니다. 파일을 게시한 뒤 보존 출력에서 별도 재검수를 실행할 수 있습니다.".to_owned())
-            .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
+        let policy = if self.pcb.tab == Tab::Job
+        {
+            label("pcb-review-policy","표시 층과 무관하게 전층 출력 · 게시 후 보존 출력에서 별도 재검수".to_owned())
+                .px_2().py_1()
+        }
+        else
+        {
+            label("pcb-review-policy",
+                "표시 층을 바꿔도 출력 대상은 유지됩니다. 파일을 게시한 뒤 보존 출력에서 별도 재검수를 실행할 수 있습니다.".to_owned())
+                .p_2()
+        };
+        contents.child(policy.bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
             .child(omissions(&self.preview["omissions"]))
     }
 

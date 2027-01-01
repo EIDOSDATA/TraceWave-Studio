@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// @brief 총두께와 봉인본, 출력·검수·제조 승인 단계는 각각 자기 근거로만 표시한다.
+#[test]
+fn job_summary_keeps_the_sealed_source_and_unissued_status()
+{
+    let source = json!({"snapshot_id":"abcde012-1111-4111-8222-0123456789ab"});
+    let job = json!({"GeneralSpecs":{"BoardThickness":1.07},"MaterialStackup":[{"Thickness":1.0}]});
+    assert_eq!(plan::board_summary(&job,Some(&source)), "기판 전체 두께 1.07 mm · 봉인 원본 abcde012");
+    assert_eq!(plan::board_summary(&job,None), "기판 전체 두께 1.07 mm · 봉인 원본 미기록");
+    let incomplete = json!({"MaterialStackup":job["MaterialStackup"]});
+    assert_eq!(plan::board_summary(&incomplete,None), "기판 전체 두께 미기록 · 봉인 원본 미기록");
+    assert_eq!(plan::heading("적층"), "적층 · 생성 전 · 검수 미실행 · 제조 승인 미정");
+}
+
+/// @brief 같은 개정을 두 번 발행해도 재검수는 원래 발행을 가리키고 실패 시 다른 작업으로 바뀌지 않는다.
+#[test]
+fn job_history_identifies_the_selected_publication_and_verification_target()
+{
+    let old = "54dc60cc-4183-4eaa-865e-131b3f443c2f";
+    let mut item = json!({"operation_method":"export.build","job_id":old,
+        "snapshot":{"revision_id":Uuid::from_u128(100)}});
+    assert_eq!(history::origin(&item).as_deref(),Some("발행 54dc60cc"));
+    item["job_id"] = json!("63ff8ba1-2222-4333-8444-0123456789ab");
+    assert_eq!(history::origin(&item).as_deref(),Some("발행 63ff8ba1"));
+    item["job_id"] = json!("c1c18c5a-f7b0-49d8-84cc-55a871bbce0a");
+    item["operation_method"] = json!("export.verify");
+    item["result"] = json!({"original_job_id":old});
+    assert_eq!(history::origin(&item).as_deref(),Some("재검수 c1c18c5a · 원 발행 54dc60cc"));
+    item["result"] = Value::Null;
+    item["state"] = json!("failed");
+    assert_eq!(history::origin(&item).as_deref(),Some("재검수 c1c18c5a · 원 발행 미기록"));
+    item["job_id"] = json!("bad-id");
+    assert!(history::origin(&item).is_none());
+}
+
 /// @brief 선언한 제조 파일과 실제 발행기가 붙일 네 파일 외에 타 형식이나 드릴을 추정하지 않는다.
 #[test]
 fn job_plan_preserves_file_order_and_unissued_status()

@@ -3,6 +3,22 @@
 use super::*;
 use table::Row;
 
+/// @brief 재검수의 대상은 그 작업이 기록한 원 발행만 사용한다. 개정이나 최신 발행으로 대체하지 않는다.
+pub(super) fn origin(item: &Value) -> Option<String>
+{
+    let job = short_id(&item["job_id"])?;
+    match item["operation_method"].as_str()?
+    {
+        "export.build" => Some(format!("발행 {job}")),
+        "export.verify" =>
+        {
+            let source = short_id(&item["result"]["original_job_id"]).unwrap_or_else(|| "미기록".to_owned());
+            Some(format!("재검수 {job} · 원 발행 {source}"))
+        }
+        _ => None,
+    }
+}
+
 /// @brief 전층 파일을 발행한 작업인지 원래 묶음의 검수 보고서만 생성한 작업인지 판별한다.
 pub(super) fn scope(item: &Value) -> String
 {
