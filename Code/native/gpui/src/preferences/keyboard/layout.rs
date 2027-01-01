@@ -29,7 +29,7 @@ impl PreferencesView
             let (id, caption) = scope.info();
             let selected = scope == self.keyboard.scope;
             let order = SCOPE + index as isize;
-            let button = system_frame(self.commands.key(id), caption, order, colors, selected).child(caption)
+            let button = system_frame(self.commands.key(id), caption, order, colors, selected).px_1().child(caption)
                 .when(selected, |button| button.aria_label(format!("{caption} · 선택됨")).underline())
                 .when(selected && colors.is_none(), |button| button.bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)));
             choices = choices.child(self.key_action(id, order, button, cx, move |view, _, cx|
@@ -97,7 +97,8 @@ impl PreferencesView
                 .when(selected, |row| row.border_l_2())
                 .focus(|style| style.underline())
                 .when(selected && colors.is_none(), |row| row.border_color(rgb(0x1464ce)))
-                .child(columns([title.to_owned(), key.replace(", ", "\n"), context.to_owned(), status], selected, enlarged));
+                .child(columns([title.to_owned(), key.replace(", ", "\n"), context.to_owned(), status_lines(&status)],
+                    selected, enlarged));
             rows = rows.child(self.key_action(id, order, row, cx, move |view, _, cx|
             {
                 view.shortcut_selection = command;
@@ -185,13 +186,17 @@ impl PreferencesView
         let saved = self.saved.unwrap_or(self.draft).shortcuts;
         let (rows, selected) = self.key_rows(&query, saved, colors, cx);
         let writable = self.saved.is_some() && !self.writing;
-        contents.min_w_0().gap_2()
+        // 키 충돌 중에는 하단 안내와 단추가 두 줄을 차지하므로 본문의 여백만 줄인다.
+        let rejected = self.keyboard.rejection.is_some();
+        contents.min_w_0().gap_2().when(rejected, |pane| pane.gap_1())
             .child(self.key_filters(colors, cx))
             .child(rows)
             .child(self.key_editor(selected, colors, cx))
             .child(system_label("preferences-shortcut-policy",
-                "F2부터 F9까지 사용 · 명령 찾기는 Ctrl+Shift+P도 가능 · Tab, Esc, Ctrl+S는 고정".to_owned(), colors)
-                .p_2().when(colors.is_none(), |label| label.bg(rgb(0xeaf3ff))))
+                "F2~F9 지정 · 명령 찾기 Ctrl+Shift+P · Tab, Esc, Ctrl+S 고정".to_owned(), colors)
+                .aria_value("F2부터 F9까지 사용 · 명령 찾기는 Ctrl+Shift+P도 가능 · Tab, Esc, Ctrl+S는 고정")
+                .p_2().when(rejected, |label| label.py(px(1.)))
+                .when(colors.is_none(), |label| label.bg(rgb(0xeaf3ff))))
             .when(writable, |pane|
             {
                 let id = "preferences-hints";
@@ -219,6 +224,24 @@ pub(super) fn phrase_pair(text: &str) -> Option<(&str, &str)>
         return None;
     }
     Some((&text[..middle], &text[middle + 1..]))
+}
+
+/// @brief 명령 이름과 ‘사용 중’을 어절 단위로 배치하고 화면 읽기용 원문은 그대로 둔다.
+pub(super) fn status_lines(status: &str) -> String
+{
+    let Some(name) = status.strip_suffix(" 사용 중") else
+    {
+        return status.to_owned();
+    };
+    let (prefix, owner) = name.split_at(name.rfind('\n').map_or(0, |at| at + 1));
+    if let Some((first, second)) = phrase_pair(owner)
+    {
+        format!("{prefix}{first}\n{second} 사용 중")
+    }
+    else
+    {
+        format!("{prefix}{owner}\n사용 중")
+    }
 }
 
 /// @brief 확대할 때는 명령과 사용 위치의 어절 묶음을 다음 줄로 넘기고 단축키와 상태는 그대로 표시한다.

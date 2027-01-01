@@ -238,3 +238,22 @@ fn external_change_distinguishes_applied_keys_from_disk()
     assert!(Reference::ReadOnly.summary(Command::Rename).is_none());
     assert_eq!(Reference::Stored(draft).summary(Command::Rename).as_deref(), Some("저장값 F5 · 기본값 F2"));
 }
+
+/// @brief 충돌의 표시용 줄바꿈은 이전 저장값, 명령 이름과 검사 상태를 바꾸지 않는다.
+#[test]
+fn occupied_key_wraps_at_command_phrases()
+{
+    use super::layout::status_lines;
+
+    for (original, visible) in [
+        ("선택 객체 이름 변경 사용 중", "선택 객체\n이름 변경 사용 중"),
+        ("미적용 · 기존 F8\n영역 간 이동 사용 중", "미적용 · 기존 F8\n영역 간 이동\n사용 중"),
+        ("명령 찾기 사용 중", "명령 찾기\n사용 중"),
+        ("미적용 · 기존 F8", "미적용 · 기존 F8"),
+        ("고정 키", "고정 키"),
+    ]
+    {
+        assert_eq!(status_lines(original), visible);
+        assert_eq!(visible.replace('\n', " "), original.replace('\n', " "));
+    }
+}

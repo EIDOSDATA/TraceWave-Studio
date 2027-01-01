@@ -149,10 +149,24 @@ impl PreferencesView
             {
                 row.child(self.commands.bind("preferences-apply", apply, cx, |view, _, cx| view.apply(cx)))
             });
+        // 충돌 안내는 키를 점유한 명령과 다음 동작을 구분하고 그 아래에 단추를 배치한다.
+        let rejected = self.keyboard.rejection.is_some();
+        let status = div().id("preferences-status").accessibility_id("preferences-status").role(role)
+            .text_sm().aria_label(detail);
+        let status = if rejected
+        {
+            status.w_full().flex().flex_wrap().gap_x_3().children(message.lines().map(|line|
+            {
+                div().flex_none().max_w_full().child(line.to_owned())
+            }))
+        }
+        else
+        {
+            status.min_w(px(154.)).flex_1().child(message)
+        };
         div().w_full().flex_none().flex().flex_wrap().items_center().justify_between().gap_2().pt_2()
             .border_t_1().border_color(rgb(colors.map_or(0xd5deea, |palette| palette.foreground)))
-            .child(div().id("preferences-status").accessibility_id("preferences-status").role(role)
-                .min_w(px(154.)).flex_1().text_sm().aria_label(detail).child(message))
-            .child(actions)
+            .child(status)
+            .child(actions.when(rejected, |row| row.w_full()))
     }
 }
