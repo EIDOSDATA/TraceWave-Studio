@@ -133,7 +133,8 @@ impl ComparisonView
                 .child(status("comparison-point-delta", result))
                 .child(div().text_xs().text_color(rgb(0x465a70)).child(KEYS)));
         }
-        let plot = comparison_plot(&self.pages.trace, unit, &self.chart.focus, marker);
+        let height = self.viewport.bounds().size.height;
+        let plot = comparison_plot(&self.pages.trace, unit, &self.chart.focus, marker, height);
         let chart = div().id("comparison-chart-area").anchor_scroll(Some(self.chart.anchor.clone()))
             .w_full().min_w_0().child(plot)
             .when(self.has_record(), |chart| chart.on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx|

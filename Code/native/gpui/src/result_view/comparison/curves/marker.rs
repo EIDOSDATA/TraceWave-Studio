@@ -115,6 +115,7 @@ impl ComparisonView
         let caption = readout.as_ref().map_or_else(|| hint.clone(), |reading| format!("{} · {hint}", reading.caption()));
         let marker = OverlayMarker
         {
+            viewport: self.viewport.bounds().size.height,
             focus: focus.clone(),
             selected: readout.as_ref().map(|reading| (slot + 1, reading.index)),
             caption,

@@ -2,7 +2,7 @@
 
 use super::{ComparisonView, Library, LIMIT, channel_name, same_result};
 use crate::workspace::{FocusTarget, Workspace, named_control};
-use gpui::{Context, Div, FocusHandle, Stateful, StatefulInteractiveElement, Window};
+use gpui::{Context, Div, FocusHandle, Stateful, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
@@ -111,21 +111,46 @@ impl Curves
     }
 }
 
+/// @brief 예비 원본이 같아도 곡선 추가·제거 후에는 이전 단추로 중복 등록 경고를 띄우지 않는다.
+struct AddCurve
+{
+    generation: Uuid,
+    pin: Value,
+}
+
+impl AddCurve
+{
+    fn new(generation: Uuid, pending: &Value) -> Self
+    {
+        Self { generation, pin: serde_json::json!({"source":pending["source"], "pin":pending["pin"]}) }
+    }
+
+    fn id(&self) -> String
+    {
+        format!("comparison-curve-add-{}", self.generation)
+    }
+
+    fn permits(&self, current: Uuid, detail: &Value) -> bool
+    {
+        self.generation == current && same_result(detail, &self.pin)
+    }
+}
+
 impl ComparisonView
 {
     /// @brief 원본 이름과 채널을 표시한 시점의 선택과 비교 세대를 함께 검사한다.
-    pub(in crate::result_view::comparison) fn add_curve(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view::comparison) fn add_curve(&self, pending: &Value, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let pin = serde_json::json!({"source":pending["source"], "pin":pending["pin"]});
+        let request = AddCurve::new(self.curves.generation, pending);
+        let wrapper = div().id(request.id());
         let channel = self.curve_channel(pending);
         let kind = pending["descriptor"]["parameter_kind"].as_str().unwrap_or_default();
         let title = format!("곡선 추가 · {}", channel_name(kind, channel));
         let button = named_control("comparison-curve-add", title, 44);
-        let generation = self.curves.generation;
-        self.curves.add.track(self.page_command(button, cx, move |view, project|
+        let action = self.page_command(button, cx, move |view, project|
         {
             let curves = &mut view.comparison.curves;
-            if curves.generation != generation || !same_result(&view.detail, &pin)
+            if !request.permits(curves.generation, &view.detail)
             {
                 return None;
             }
@@ -136,7 +161,8 @@ impl ComparisonView
                 Ok(slot) => Some(curves.rows[slot][0].handle()),
                 Err(message) => Some(curves.failure(message)),
             }
-        }))
+        });
+        wrapper.child(self.curves.add.track(action))
     }
 
     /// @brief 목록을 접어도 차트와 고정 비교 쌍은 남긴다.
@@ -179,5 +205,27 @@ impl ComparisonView
             curves.act(project, slot, action, view.detail.is_object())
         });
         self.curves.rows[slot][action as usize].track(button)
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{AddCurve, Uuid};
+    use serde_json::json;
+
+    /// @brief 같은 원본을 고정하거나 제거한 뒤 접근성 단추와 지연된 실행을 함께 만료한다.
+    #[test]
+    fn add_control_is_bound_to_the_original_curve_list()
+    {
+        let source = json!({"source":{"kind":"solver","id":1},"pin":{"identity_hash":"a","dataset_sha256":"b"}});
+        let first = AddCurve::new(Uuid::new_v4(), &source);
+        let after = AddCurve::new(Uuid::new_v4(), &source);
+        assert_ne!(first.id(), after.id());
+        assert!(first.permits(first.generation, &source));
+        assert!(!first.permits(after.generation, &source));
+        let mut other = source;
+        other["source"]["id"] = json!(2);
+        assert!(!first.permits(first.generation, &other));
     }
 }

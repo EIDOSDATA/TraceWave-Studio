@@ -30,6 +30,7 @@ pub(super) use tables::{conditions, difference_text};
 
 pub(super) struct ComparisonView
 {
+    viewport: ScrollHandle,
     original: [Value; 2],
     channel: [usize; 2],
     order: Vec<usize>,
@@ -60,6 +61,7 @@ impl ComparisonView
     {
         Self
         {
+            viewport: scroll.clone(),
             original: [Value::Null, Value::Null],
             channel: [0, 0],
             order: Vec::new(),

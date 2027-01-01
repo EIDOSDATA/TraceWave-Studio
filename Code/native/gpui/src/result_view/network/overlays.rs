@@ -1,6 +1,6 @@
 //! @brief 종류가 같은 고정 원본의 크기 곡선을 각자의 실제 주파수에 그린다.
 
-use super::{Plot, axis_number, axis_ticks, chart_frame, status};
+use super::{Plot, axis_number, axis_ticks, chart_frame, comparison_height, status, vertical_ticks};
 use gpui::{Bounds, Div, FocusHandle, Pixels, Role, canvas, div, prelude::*, px, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,6 +8,7 @@ use std::rc::Rc;
 /// @brief 실제 그린 영역과 두 끝의 주파수를 함께 전달해 단일 원본과 공통 축의 범위를 구분한다.
 pub(in crate::result_view) struct OverlayMarker
 {
+    pub(in crate::result_view) viewport: Pixels,
     pub(in crate::result_view) focus: FocusHandle,
     pub(in crate::result_view) selected: Option<(usize, usize)>,
     pub(in crate::result_view) caption: String,
@@ -92,7 +93,9 @@ pub(in crate::result_view) fn overlay_plot(
     let mut labels = lines.iter().map(|line| (line.number, line.color, line.label())).collect::<Vec<_>>();
     labels.sort_by_key(|entry| entry.0);
     let legend = labels.iter().map(|entry| entry.2.as_str()).collect::<Vec<_>>().join(" · ");
+    let height = marker.as_ref().map_or(px(205.), |marker| comparison_height(marker.viewport));
     let mut panel = div().w_full().min_w_0().flex().flex_col().gap_1()
+        .when(height < px(205.), |panel| panel.gap_0())
         .child(div().flex().flex_wrap().items_center().gap_2()
             .child(status(format!("{id}-kind"), format!("{kind} 크기 ({unit})")))
             .children(labels.into_iter().map(|(number, color, label)|
@@ -125,7 +128,7 @@ pub(in crate::result_view) fn overlay_plot(
     let mut caption = format!("{kind} 독립 곡선 · {legend} · {range} · 원본 {}–{} Hz", horizontal[0], horizontal[1]);
     let selected = marker.as_ref().and_then(|marker| marker.selected);
     let chart = div().id(id.clone()).accessibility_id(id.clone()).role(Role::Image)
-        .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+        .w_full().h(height).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
         .when_some(marker.as_ref(), |chart, marker|
         {
             caption.push_str(&format!(" · {}", marker.caption));
@@ -157,7 +160,7 @@ pub(in crate::result_view) fn overlay_plot(
     let ticks = axis_ticks(horizontal);
     panel = panel.child(div().flex().gap_1()
         .child(div().w(px(66.)).flex_none().flex().flex_col().justify_between().py_2()
-            .children(axis_ticks(vertical).into_iter().rev().enumerate().map(|(index, value)|
+            .children(vertical_ticks(vertical, height).into_iter().rev().enumerate().map(|(index, value)|
             {
                 status(format!("{id}-y-{index}"), axis_number(value)).text_xs().whitespace_nowrap()
             })))

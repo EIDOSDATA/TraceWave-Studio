@@ -40,6 +40,12 @@ fn chart_height(viewport: Pixels) -> Pixels
     (viewport - px(164.)).clamp(px(96.), px(248.))
 }
 
+/// @brief 비교할 때는 두 그래프 모두 축과 표본 행의 자리를 남기고 기존 최대 높이는 유지한다.
+fn comparison_height(viewport: Pixels) -> Pixels
+{
+    chart_height(viewport).min(px(205.))
+}
+
 pub(super) struct NetworkView
 {
     page: Value,
@@ -519,7 +525,7 @@ pub(super) struct ComparisonMarker
 
 /// @brief 공통 주파수 수와 유한한 크기를 그릴 수 있는 표본 수를 혼동하지 않는다.
 pub(super) fn comparison_plot(
-    points: &[ComparisonPoint], unit: &str, focus: &FocusHandle, marker: Option<ComparisonMarker>,
+    points: &[ComparisonPoint], unit: &str, focus: &FocusHandle, marker: Option<ComparisonMarker>, viewport: Pixels,
 ) -> Div
 {
     let right = if marker.is_some()
@@ -531,7 +537,7 @@ pub(super) fn comparison_plot(
         "비교 B 공통 표본"
     };
     plot_series(points, unit, [Some("기준 A"), Some(right)],
-        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus), marker)
+        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus), marker, comparison_height(viewport))
 }
 
 pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
@@ -568,13 +574,14 @@ pub(super) fn magnitude_plot(
     ids: [&'static str; 3], focus: Option<&FocusHandle>,
 ) -> Div
 {
-    plot_series(points, unit, names, ids, focus, None)
+    plot_series(points, unit, names, ids, focus, None, px(205.))
 }
 
 /// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
 fn plot_series(
     points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
     [empty, range_id, plot_id]: [&'static str; 3], focus: Option<&FocusHandle>, marker: Option<ComparisonMarker>,
+    height: Pixels,
 ) -> Div
 {
     if points.is_empty()
@@ -625,11 +632,11 @@ fn plot_series(
         marker.bounds
     });
     let horizontal_ticks = axis_ticks(a.horizontal);
-    let vertical_ticks = axis_ticks(vertical);
+    let vertical_ticks = vertical_ticks(vertical, height);
     let blue = rgb(0x0866d8);
     let orange = rgb(0xb46417);
     let chart = div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
-        .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+        .w_full().h(height).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
         .when_some(focus, |chart, focus| chart.track_focus(focus).focus(|style| style.border_color(rgb(0x125ca5))))
         .when(marked.is_some(), |chart| chart.cursor_pointer())
         .child(canvas(move |bounds, _, _|
@@ -651,7 +658,7 @@ fn plot_series(
                 a.paint_marker(window, bounds, frequency, value, rgb(0x654698).into());
             }
         }).size_full());
-    let mut view = div().flex().flex_col().gap_2()
+    let mut view = div().flex().flex_col().gap_2().when(height < px(205.), |panel| panel.gap_1())
         .child(div().flex().flex_wrap().gap_4()
             .children(labels.into_iter().map(|(index, text)| div().text_color([blue, orange][index]).child(text)))
             .child(status(range_id, format!("크기 축 {range}"))));

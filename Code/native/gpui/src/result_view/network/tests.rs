@@ -97,3 +97,15 @@ fn chart_reserves_space_for_labels()
     assert_eq!(vertical_ticks(range, px(248.)).len(), 5);
     assert_eq!(vertical_ticks([0., 0.], px(96.)), [0.]);
 }
+
+/// @brief 두 곡선의 공통 표본과 미기록 안내를 읽을 때 축 눈금과 원래 높이 한도를 유지한다.
+#[test]
+fn comparison_charts_leave_room_for_both_readings()
+{
+    use super::{comparison_height, px, vertical_ticks};
+    let small = comparison_height(px(259.));
+    assert_eq!(small, px(96.));
+    assert_eq!(vertical_ticks([-18., -8.], small), [-18., -13., -8.]);
+    assert_eq!(comparison_height(px(320.)), px(156.));
+    assert_eq!(comparison_height(px(800.)), px(205.));
+}
