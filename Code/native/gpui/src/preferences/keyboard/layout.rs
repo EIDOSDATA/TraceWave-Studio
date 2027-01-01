@@ -7,6 +7,23 @@ use super::{
 use super::super::{SystemColors, accessibility::{system_frame, system_label}, toggle};
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
 
+/// @brief 필터로 선택이 가려졌을 때 실제로 남은 행이 있어야 다른 명령을 고를 수 있다.
+pub(super) fn filtered_hint(selected_visible: bool, matches: usize) -> Option<&'static str>
+{
+    if matches == 0
+    {
+        Some("검색어나 적용 범위를 바꿔 다시 찾으세요.")
+    }
+    else if !selected_visible
+    {
+        Some("검색 결과에서 명령을 선택하세요.")
+    }
+    else
+    {
+        None
+    }
+}
+
 impl PreferencesView
 {
     /// @brief 행과 선택 요약이 같은 시점의 단축키를 가리키도록 한다.
@@ -50,14 +67,14 @@ impl PreferencesView
 
     /// @brief 각 명령은 접근성 단추 하나로 남겨 화면 읽기와 직접 실행을 함께 지원한다.
     fn key_rows(&self, query: &str, saved: DesktopShortcuts, colors: Option<SystemColors>, cx: &mut Context<Self>)
-        -> (Div, bool)
+        -> (Div, Option<&'static str>)
     {
         let keys = self.draft.shortcuts;
         let enlarged = super::super::current(cx).larger_controls;
         let mut rows = div().id("preferences-shortcut-list").accessibility_id("preferences-shortcut-list")
-            .role(Role::Group).aria_label("명령과 단축키").min_w_0().flex().flex_col().gap_1()
+            .role(Role::Group).aria_label("명령과 단축키").min_w_0().flex().flex_col().gap(px(1.))
             .child(columns(["명령", "단축키", "사용 위치", "상태"].map(str::to_owned), false, enlarged)
-                .px_2().py_1().when(colors.is_none(), |head| head.bg(rgb(0xf1f5fa))));
+                .px_2().py(px(1.)).when(colors.is_none(), |head| head.bg(rgb(0xf1f5fa))));
         let mut count = 0;
         let mut visible = false;
         for (index, command) in Command::ALL.into_iter().enumerate()
@@ -91,7 +108,7 @@ impl PreferencesView
             let name = format!("{title} · {key} · {scope} · {state}{selection}");
             let context = command.context_label();
             let row = system_frame(self.commands.key(id), name, order, colors, selected)
-                .w_full().min_w_0().text_sm()
+                .w_full().min_w_0().min_h(px(28.)).py(px(1.)).text_sm()
                 .when(colors.is_none(), |row| row.rounded(px(0.)).border_color(rgb(0xd5deea))
                     .bg(rgb(background)))
                 .when(selected, |row| row.border_l_2())
@@ -111,28 +128,28 @@ impl PreferencesView
         {
             list.child(system_label("preferences-shortcut-empty", "일치하는 명령 없음".to_owned(), colors))
         });
-        (list, visible)
+        (list, filtered_hint(visible, count))
     }
 
     /// @brief 숨은 행이나 고정 명령에는 편집 동작을 표시하지 않는다.
-    fn key_editor(&self, visible: bool, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
+    fn key_editor(&self, hint: Option<&str>, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
         let command = self.shortcut_selection;
         let keys = self.draft.shortcuts;
         let (_, title, _) = command.info();
-        if !visible
+        if let Some(hint) = hint
         {
-            return div().child(system_label("preferences-shortcut-filtered",
-                "검색 결과에서 변경할 명령을 선택하세요.".to_owned(), colors));
+            return div().child(system_label("preferences-shortcut-filtered", hint.to_owned(), colors));
         }
         let header = format!("선택한 명령 · {title} · {}", command.shortcut(keys));
         let mut summary = div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_1()
+            .line_height(gpui::rems(18. / 16.))
             .child(system_label("preferences-shortcut-selection", header, colors));
         if let Some(comparison) = self.key_reference().summary(command)
         {
             summary = summary.child(system_label("preferences-shortcut-saved", comparison, colors));
         }
-        let pane = div().min_w_0().flex().flex_col().gap_2().pt_1().child(summary);
+        let pane = div().min_w_0().flex().flex_col().gap_1().pt(px(1.)).child(summary);
         if command.number(keys).is_none()
         {
             return pane.child(system_label("preferences-shortcut-fixed",
@@ -184,18 +201,18 @@ impl PreferencesView
     {
         let query = self.shortcut_query.read(cx).value().to_owned();
         let saved = self.saved.unwrap_or(self.draft).shortcuts;
-        let (rows, selected) = self.key_rows(&query, saved, colors, cx);
+        let (rows, hint) = self.key_rows(&query, saved, colors, cx);
         let writable = self.saved.is_some() && !self.writing;
         // 키 충돌 중에는 하단 안내와 단추가 두 줄을 차지하므로 본문의 여백만 줄인다.
         let rejected = self.keyboard.rejection.is_some();
-        contents.min_w_0().gap_2().when(rejected, |pane| pane.gap_1())
+        contents.min_w_0().gap_1().when(rejected, |pane| pane.gap(px(3.)))
             .child(self.key_filters(colors, cx))
             .child(rows)
-            .child(self.key_editor(selected, colors, cx))
+            .child(self.key_editor(hint, colors, cx))
             .child(system_label("preferences-shortcut-policy",
                 "F2~F9 지정 · 명령 찾기 Ctrl+Shift+P · Tab, Esc, Ctrl+S 고정".to_owned(), colors)
                 .aria_value("F2부터 F9까지 사용 · 명령 찾기는 Ctrl+Shift+P도 가능 · Tab, Esc, Ctrl+S는 고정")
-                .p_2().when(rejected, |label| label.py(px(1.)))
+                .p_2().when(rejected, |label| label.py(px(1.)).line_height(gpui::rems(18. / 16.)))
                 .when(colors.is_none(), |label| label.bg(rgb(0xeaf3ff))))
             .when(writable, |pane|
             {
@@ -256,7 +273,8 @@ fn columns(values: [String; 4], selected: bool, enlarged: bool) -> Div
     {
         (150., 90., 115.)
     };
-    div().min_w_0().w_full().flex().flex_wrap().items_start().gap_2().text_sm()
+    // 확대 글자는 유지하고 두 줄짜리 명령도 여섯 행과 키 입력 단추를 함께 읽을 수 있게 한다.
+    div().min_w_0().w_full().flex().flex_wrap().items_start().gap_2().text_sm().line_height(gpui::rems(18. / 16.))
         .children(values.into_iter().enumerate().map(|(index, value)|
         {
             let column = div().min_w_0()

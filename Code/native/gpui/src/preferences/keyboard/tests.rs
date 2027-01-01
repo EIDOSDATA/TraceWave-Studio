@@ -38,6 +38,52 @@ fn user() -> DesktopShortcuts
     DesktopShortcuts { palette: 8, region: 7, rename: 4 }
 }
 
+/// @brief F2를 사용한 명령 찾기를 복원하면 빈 결과와 다른 명령이 남은 결과의 다음 조작을 구별한다.
+#[test]
+fn restore_changes_filtered_guidance_without_losing_the_stored_key()
+{
+    use super::layout::filtered_hint;
+
+    let saved = user();
+    let draft = Command::Palette.with_key(saved, 2);
+    let restored = Command::Palette.with_key(draft, DesktopShortcuts::default().palette);
+    let hint = |query: &str, keys: DesktopShortcuts|
+    {
+        let matches = |command| search::matches(command, Scope::All, query, keys, saved);
+        let count = Command::ALL.into_iter().filter(|command| matches(*command)).count();
+        filtered_hint(matches(Command::Palette), count)
+    };
+    assert_eq!(hint("명령 f2", draft), None);
+    assert_eq!(hint("명령 f2", restored), Some("검색어나 적용 범위를 바꿔 다시 찾으세요."));
+    assert_eq!(hint("영역간 Shift+F7", restored), Some("검색 결과에서 명령을 선택하세요."));
+    assert_eq!(hint("명령 f8", restored), None);
+    assert_eq!(hint("명령 Ctrl+Shift+P", restored), None);
+}
+
+/// @brief 설계 범위 밖에서 F2를 쓰는 명령을 먼저 복원해야 이름 변경의 기본 키가 비워진다.
+#[test]
+fn restore_rename_checks_the_hidden_palette_before_replacing_f4()
+{
+    use super::feedback::{Reference, Rejection, key_status};
+
+    let saved = user();
+    let draft = Command::Palette.with_key(saved, 2);
+    let default = DesktopShortcuts::default();
+    assert!(!search::matches(Command::Palette, Scope::Design, "", draft, saved));
+    let taken = owner(Command::Rename, draft, default.rename).unwrap();
+    assert_eq!(taken, Command::Palette);
+    assert!(Command::Rename.with_key(draft, default.rename).validate().is_err());
+    let conflict = Rejection::Occupied { command: Command::Rename, owner: taken, key: default.rename };
+    let (message, _) = conflict.notice(draft);
+    assert!(message.contains("F2 · 명령 찾기 사용 중"));
+    assert!(message.contains("F4 유지"));
+    let free = Command::Palette.with_key(draft, default.palette);
+    let restored = Command::Rename.with_key(free, default.rename);
+    assert!(restored.validate().is_ok());
+    assert_eq!(restored, DesktopShortcuts { palette: 0, region: 7, rename: 2 });
+    assert_eq!(key_status(Command::Rename, Reference::Stored(saved), restored, None), "미적용 · 기존 F4");
+}
+
 /// @brief 이전 설정에서 지정한 F8·F7·F4가 명령과 검색에 동일하게 반영된다.
 #[test]
 fn stored_keys_match_the_commands_and_their_contexts()
