@@ -2,7 +2,7 @@
 
 use super::{CatalogView, ReviewEditor};
 use crate::note::Note;
-use crate::workspace::{control, label};
+use crate::workspace::label;
 use crate::scroll_target::Target;
 use gpui::{App, Context, Entity, Role, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -11,10 +11,12 @@ use uuid::Uuid;
 
 mod form;
 mod input;
+mod observation;
 mod summary;
 mod validation;
 
 use input::Entry;
+use observation::ObservationSearch;
 use validation::Field;
 
 pub(super) use summary::review_panel;
@@ -49,13 +51,6 @@ struct ModelBand
     reason: Entry,
 }
 
-struct ObservationSearch
-{
-    query: Entity<Note>,
-    open: bool,
-    page: Option<(String, Value)>,
-}
-
 /// @brief 후보에 넣지 않은 물성 원문과 근거는 자료 창의 현재 검토에서만 유지한다.
 pub(super) type Deferred = [Option<(String, String)>; FIELDS.len()];
 
@@ -67,7 +62,7 @@ pub(super) struct MaterialEditor
     name: Entry,
     properties: [PropertyInput; 3],
     band: ModelBand,
-    search: ObservationSearch,
+    search: Box<ObservationSearch>,
     active: usize,
     tab_id: Uuid,
     invalid: Option<Field>,
@@ -111,7 +106,7 @@ impl MaterialEditor
     /// @brief 물성 탭과 관측 원문을 바꿀 때 모든 사용자 입력의 조합 상태를 살핀다.
     pub(super) fn inputs(&self) -> Vec<&Entity<Note>>
     {
-        let mut inputs = vec![&self.name.note, &self.band.min.note, &self.band.max.note, &self.band.reason.note, &self.search.query];
+        let mut inputs = vec![&self.name.note, &self.band.min.note, &self.band.max.note, &self.band.reason.note, &self.search.query.note];
         for property in &self.properties
         {
             inputs.extend([&property.value.note, &property.reason.note]);
@@ -179,10 +174,7 @@ impl MaterialEditor
             max: Entry::new(max, window, cx),
             reason: Entry::new(reason, window, cx),
         };
-        let search = ObservationSearch {
-            query:cx.new(|cx| Note::new("catalog-material-observation-query","관측 제품 또는 기록 ID",cx)),
-            open:false,page:None,
-        };
+        let search = Box::new(ObservationSearch::new(window, cx));
         let mut layers = vec![(String::new(),"층에 연결하지 않음".to_owned())];
         layers.extend(context["layers"].as_array().into_iter().flatten()
             .filter_map(|layer| Some((layer["id"].as_str()?.to_owned(),format!("{} ({}층)",layer["name"].as_str()?,layer["order"].as_u64()?+1)))));
@@ -203,54 +195,7 @@ impl MaterialEditor
     {
         self.active = index;
         self.tab_id = Uuid::new_v4();
-        self.search.open = false;
-        self.search.page = None;
-    }
-
-    fn observation_picker(&self, cx: &mut Context<CatalogView>) -> gpui::Div
-    {
-        let mut panel = div().flex().flex_col().gap_1();
-        if !self.search.open
-        {
-            return panel.child(control("catalog-material-open-search","다른 관측 찾기",38)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    if let Some(ReviewEditor::Material(editor)) = &mut view.editor
-                    {
-                        editor.search.open = true;
-                        editor.search.query.read(cx).focus.clone().focus(window,cx);
-                        cx.notify();
-                    }
-                })));
-        }
-        let mut actions = div().flex().gap_2().child(control("catalog-material-search","관측 검색",39)
-            .on_click(cx.listener(|view, _, window, cx| view.search_material_observations(window, None,cx))));
-        if let Some((query,page)) = &self.search.page
-        {
-            if let Some(offset) = page["next_offset"].as_u64()
-            {
-                let query = query.clone();
-                actions = actions.child(control("catalog-material-next-observation","다음 관측",40)
-                    .on_click(cx.listener(move |view, _, window, cx| view.search_material_observations(window, Some((&query,offset)),cx))));
-            }
-        }
-        panel = panel.child(self.search.query.clone()).child(actions);
-        if let Some((_,page)) = &self.search.page
-        {
-            if page["returned_count"] == 0
-            {
-                panel = panel.child(label("catalog-material-search-empty","일치하는 관측이 없습니다.".to_owned()));
-            }
-            let (_,short,observed,frequency,_) = FIELDS[self.active];
-            let selected = self.properties[self.active].observation.as_ref().map(|detail| &detail["item"]["id"]);
-            for (index,item) in page["items"].as_array().into_iter().flatten().enumerate()
-            {
-                let record = item["id"].clone();
-                let text = observation_label(item,short,observed,frequency);
-                panel = panel.child(option("catalog-material-observation",index,text,selected == Some(&record),Role::Button)
-                    .on_click(cx.listener(move |view, _, window, cx| view.choose_material_observation(&record, window, cx))));
-            }
-        }
-        panel
+        self.search.close();
     }
 
     fn layer_options(&self, cx: &mut Context<CatalogView>) -> gpui::Div
@@ -268,69 +213,6 @@ impl MaterialEditor
                 })));
         }
         layer_options
-    }
-}
-
-impl CatalogView
-{
-    /// @brief 기존 편집과 고정 카탈로그 개정을 유지한 채 해당 물성의 관측을 찾는다.
-    fn search_material_observations(&mut self, window: &mut Window, next: Option<(&str,u64)>, cx: &mut Context<Self>)
-    {
-        if !self.committed(window, cx)
-        {
-            return;
-        }
-        let Some(ReviewEditor::Material(editor)) = &mut self.editor else
-        {
-            return;
-        };
-        let (query,offset) = next.unwrap_or_else(|| (editor.search.query.read(cx).value().trim(),0));
-        let query = query.to_owned();
-        let result = self.catalog.search(json!({"entity":"observations","catalog_id":editor.catalog_id,
-            "query":query,"offset":offset,"limit":5}));
-        match result
-        {
-            Ok(page) =>
-            {
-                editor.search.page = Some((query,page));
-                self.failure = None;
-            }
-            Err(error) =>
-            {
-                editor.search.page = None;
-                self.failure = Some(error.to_string());
-            }
-        }
-        cx.notify();
-    }
-
-    /// @brief 현재 탭의 관측만 교체해 다른 물성과 사용자 입력을 보존한다.
-    fn choose_material_observation(&mut self, record: &Value, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if !self.committed(window, cx)
-        {
-            return;
-        }
-        let Some(ReviewEditor::Material(editor)) = &mut self.editor else
-        {
-            return;
-        };
-        match observation_detail(&self.catalog,&editor.catalog_id,record)
-        {
-            Ok(detail) =>
-            {
-                let property = &mut editor.properties[editor.active];
-                if property.mode == Mode::Catalog && !detail["item"][FIELDS[editor.active].2].is_number()
-                {
-                    property.mode = Mode::Missing;
-                }
-                property.observation = Some(detail);
-                editor.select_tab(editor.active);
-                self.failure = None;
-            }
-            Err(error) => self.failure = Some(error.to_string()),
-        }
-        cx.notify();
     }
 }
 

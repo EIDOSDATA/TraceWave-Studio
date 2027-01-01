@@ -2,7 +2,8 @@
 
 use super::{CatalogView, FIELDS, MaterialEditor, Mode, ReviewEditor, label, observation_label, option};
 use crate::catalog_view::Destination;
-use gpui::{Context, Div, Role, ScrollHandle, div, prelude::*, px, rgb};
+use serde_json::Value;
+use gpui::{Context, Div, Role, ScrollHandle, div, prelude::*, px, rems, rgb};
 
 impl Mode
 {
@@ -18,6 +19,18 @@ impl Mode
     }
 }
 
+/// @brief 다른 탭에서도 채택한 원문과 수치를 확인하되 미정과 직접 입력에는 참고 수치를 섞지 않는다.
+fn property_title(short: &str, mode: Mode, item: Option<&Value>, observed: &str) -> String
+{
+    if mode == Mode::Catalog && !observed.is_empty()
+        && let Some(item) = item
+        && let (Some(number), Some(record)) = (item[observed].as_f64(), item["id"].as_str())
+    {
+        return format!("{short} · 관측값 {number} · {record}");
+    }
+    format!("{short} · {}", mode.caption())
+}
+
 impl MaterialEditor
 {
     /// @brief 탭을 옮겨도 보류한 수치와 근거는 편집기에 남겨 둔다.
@@ -27,12 +40,13 @@ impl MaterialEditor
             .aria_label("재료 설정 항목").flex().flex_wrap().gap_1();
         let properties = FIELDS.iter().zip(&self.properties).map(|(field, property)|
         {
-            format!("{} · {}", field.1, property.mode.caption())
+            let item = property.observation.as_ref().map(|detail| &detail["item"]);
+            property_title(field.1, property.mode, item, field.2)
         });
         for (index, title) in properties.chain(["적용 층".to_owned(), "적용 대역".to_owned()]).enumerate()
         {
             tabs = tabs.child(option("catalog-material-property", index, title, index == self.active, Role::Tab)
-                .text_size(px(13.))
+                .text_size(rems(13. / 16.))
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
                     if !view.committed(window, cx)
@@ -102,7 +116,7 @@ impl MaterialEditor
                 continue;
             }
             let active = self.active;
-            modes = modes.child(option("catalog-material-mode", index, title.to_owned(), mode == property.mode, Role::Button)
+            let button = option("catalog-material-mode", index, title.to_owned(), mode == property.mode, Role::Button)
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
                     if !matches!(&view.editor, Some(ReviewEditor::Material(editor)) if editor.tab_id == tab_id)
@@ -119,7 +133,16 @@ impl MaterialEditor
                         }
                         cx.notify();
                     }
-                })));
+                }));
+            modes = if mode == Mode::Catalog
+            {
+                let target = &self.search.adopt;
+                modes.child(target.track(scroll, button.track_focus(&target.focus)))
+            }
+            else
+            {
+                modes.child(button)
+            };
         }
         let mut fields = div().flex().flex_col().gap_2().child(modes);
         if property.mode == Mode::User
@@ -140,8 +163,27 @@ impl MaterialEditor
                     .child(label("catalog-material-conditions", format!("시험법 {method} · 방향 {axis}")))
                     .child(label("catalog-material-source-digest", format!("SHA-256 {}", item["raw_sha256"].as_str().unwrap_or("")))));
             }
-            fields = fields.child(self.observation_picker(cx));
+            fields = fields.child(self.observation_picker(scroll, cx));
         }
         fields
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Mode, property_title};
+    use serde_json::json;
+
+    /// @brief 두 물성의 출처를 바꾸지 않고 참고만 하는 관측값은 선택 결과에서 제외한다.
+    #[test]
+    fn material_tabs_keep_independent_observations()
+    {
+        let dk = json!({"id":"A", "dk":4.33, "df":0.013});
+        let df = json!({"id":"B", "dk":3.9, "df":0.007});
+        assert_eq!(property_title("Dk", Mode::Catalog, Some(&dk), "dk"), "Dk · 관측값 4.33 · A");
+        assert_eq!(property_title("Df", Mode::Catalog, Some(&df), "df"), "Df · 관측값 0.007 · B");
+        assert_eq!(property_title("Df", Mode::Missing, Some(&df), "df"), "Df · 미정");
+        assert_eq!(property_title("Df", Mode::User, Some(&df), "df"), "Df · 직접 입력");
     }
 }
