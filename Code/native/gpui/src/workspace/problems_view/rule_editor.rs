@@ -7,13 +7,22 @@ use tracewave_core::{DesktopRuleInput, Error, Result};
 use uuid::Uuid;
 
 use crate::note::Note;
-use crate::workspace::TargetDeparture;
+use crate::workspace::{FocusTarget, TargetDeparture};
 use super::{Pane, Workspace, control, label, section_title};
 
 mod access;
 mod feedback;
 mod review;
 use access::Session;
+
+/// @brief 통합 검사표 안에서 수량과 오류, 적용·취소를 각각 함께 표시한다.
+struct ResultFocus
+{
+    value: FocusTarget,
+    reason: FocusTarget,
+    apply: FocusTarget,
+    cancel: FocusTarget,
+}
 
 pub(in crate::workspace) struct RuleEditor
 {
@@ -31,6 +40,7 @@ pub(in crate::workspace) struct RuleEditor
     value: Entity<Note>,
     reason: Entity<Note>,
     save_focus: FocusHandle,
+    result_focus: Option<Box<ResultFocus>>,
 }
 
 impl RuleEditor
@@ -62,8 +72,31 @@ impl RuleEditor
         Ok(Self
         {
             revision, session: Session::draft(), controls: Uuid::new_v4(), input, title, initial, sources, status, value, reason,
-            unit, _watches: watches, rejected: false, save_focus: cx.focus_handle().tab_index(50).tab_stop(true),
+            result_focus: None, unit, _watches: watches, rejected: false, save_focus: cx.focus_handle().tab_index(50).tab_stop(true),
         })
+    }
+
+    /// @brief 통합 검사표에서 연 입력에만 작업 영역의 스크롤과 초점을 연결한다.
+    pub(in crate::workspace) fn in_rule_results(mut self, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        self.result_focus = Some(Box::new(ResultFocus
+        {
+            value: FocusTarget::for_input(self.value.read(cx).focus.clone(), window, cx),
+            reason: FocusTarget::for_input(self.reason.read(cx).focus.clone(), window, cx),
+            apply: FocusTarget::for_input(self.save_focus.clone(), window, cx),
+            cancel: FocusTarget::new(51, window, cx),
+        }));
+        self
+    }
+
+    /// @brief 같은 입력란에 초점을 유지해도 경고가 새로 생기면 그 영역까지 다시 측정한다.
+    pub(in crate::workspace) fn reveal_result_error(&self, scroll: &gpui::ScrollHandle)
+    {
+        if let Some(focus) = &self.result_focus
+        {
+            focus.value.reveal_after_layout(scroll);
+            focus.reason.reveal_after_layout(scroll);
+        }
     }
 
     /// @brief 적용 전에는 수량란으로, 적용한 뒤에는 같은 개정의 저장 단추로 돌아온다.
@@ -105,22 +138,43 @@ impl RuleEditor
             "적용 후 저장"
         };
         let button = control("apply-problem-rule", save, 50).track_focus(&self.save_focus);
+        let actions = div().flex().flex_wrap().gap_2()
+            .child(self.bind(button, pane, apply, cx))
+            .when(applied.is_none(), |actions|
+            {
+                let button = control("cancel-problem-rule", "취소", 51)
+                    .when_some(self.result_focus.as_ref(), |button, focus| button.track_focus(&focus.cancel.handle()));
+                actions.child(self.bind(button, pane, cancel, cx))
+            });
+        let actions = match &self.result_focus
+        {
+            Some(focus) => focus.apply.track_input(focus.cancel.track_input(actions)),
+            None => actions,
+        };
         let panel = div().id(format!("{}-{}", self.session.element_id(), self.controls))
             .w_full().min_w_0().flex().flex_col().gap_2()
             .border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title("검사 한계 입력"))
             .child(label("problem-rule-revision", format!("검사 개정 {} · {}", self.revision, self.status)))
-            .when(applied.is_none(), |panel| panel
-                .child(self.value.clone()).children(self.value_alert(cx))
-                .child(self.reason.clone()).children(self.reason_alert(cx)))
+            .when(applied.is_none(), |panel|
+            {
+                if let Some(focus) = &self.result_focus
+                {
+                    let field = || div().flex().flex_col().gap_2().min_w_0();
+                    panel.child(focus.value.track_input(field().child(self.value.clone()).children(self.value_alert(cx))))
+                        .child(focus.reason.track_input(field().child(self.reason.clone()).children(self.reason_alert(cx))))
+                }
+                else
+                {
+                    panel.child(self.value.clone()).children(self.value_alert(cx))
+                        .child(self.reason.clone()).children(self.reason_alert(cx))
+                }
+            })
             .when_some(applied, |panel, revision| panel
                 .child(label("problem-rule-applied", format!("적용 개정 {revision} · 저장 후 다시 편집할 수 있습니다.")))
                 .child(label("problem-rule-value", format!("{} · {}", self.title, self.value.read(cx).value())))
                 .child(label("problem-rule-reason", format!("변경 사유 · {}", self.reason.read(cx).value()))))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(self.bind(button, pane, apply, cx))
-                .when(applied.is_none(), |actions| actions
-                    .child(self.bind(control("cancel-problem-rule", "취소", 51), pane, cancel, cx))))
+            .child(actions)
             .when(!self.sources.is_empty(), |panel| panel.child(section_title("저장된 출처"))
                 .children(self.sources.iter().enumerate().map(|(index, source)|
                     label(format!("problem-rule-source-{index}"), source.clone()))));

@@ -1,7 +1,7 @@
 //! @brief 검사 원문 조회·실행과 선택한 행의 복사·편집·기판 이동을 처리한다.
 
 use super::{ClipboardItem, Context, CopyKind, Entry, PAGE, RULE_INCLUSIONS, RowKey, RuleResults,
-    ScrollAnchor, TargetBandView, Uuid, Value, Window, Workspace, check_location, conductors, related_input, report, text};
+    TargetBandView, Uuid, Value, Window, Workspace, check_location, conductors, related_input, report, text};
 
 impl RuleResults
 {
@@ -29,7 +29,7 @@ impl Workspace
             return;
         }
         let target = self.target_band.as_ref().and_then(TargetBandView::selected);
-        let results = self.rule_results.get_or_insert_with(|| RuleResults::new(ScrollAnchor::for_handle(self.scroll.clone()), cx));
+        let results = self.rule_results.get_or_insert_with(|| RuleResults::new(window, cx));
         results.open = true;
         results.from_constraints = from_constraints;
         results.target = target;
@@ -37,7 +37,7 @@ impl Workspace
         self.scroll.set_offset(Default::default());
         if self.project.head() == self.project.saved_revision()
         {
-            results.run.focus(window, cx);
+            results.run.focus_after_layout(&self.scroll, window, cx);
         }
         cx.notify();
     }
@@ -87,8 +87,7 @@ impl Workspace
             results.error = result.err().map(|error| error.to_string());
             if results.error.is_none() && results.entry().is_some()
             {
-                results.table.focus(window, cx);
-                results.reveal(window, cx);
+                results.table.focus_after_layout(&self.scroll, window, cx);
             }
             cx.notify();
         }
@@ -111,13 +110,12 @@ impl Workspace
             {
                 results.older.focus(window, cx);
             }
-            results.reveal(window, cx);
             cx.notify();
         }
     }
 
     /// @brief 이전 보고서나 페이지에서 늦게 도착한 선택은 무시한다.
-    pub(super) fn select_rule_row(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn select_rule_row(&mut self, key: &RowKey, cx: &mut Context<Self>)
     {
         if let Some(results) = &mut self.rule_results
             && results.open && results.editor.is_none()
@@ -134,7 +132,6 @@ impl Workspace
             }
             results.copied = None;
             results.error = None;
-            results.reveal(window, cx);
             cx.notify();
         }
     }
@@ -167,13 +164,12 @@ impl Workspace
             results.error = None;
             if results.offset == 0
             {
-                results.next.focus(window, cx);
+                results.next.focus_after_layout(&self.scroll, window, cx);
             }
             else if results.offset + PAGE >= length
             {
-                results.previous.focus(window, cx);
+                results.previous.focus_after_layout(&self.scroll, window, cx);
             }
-            results.reveal(window, cx);
             cx.notify();
         }
     }

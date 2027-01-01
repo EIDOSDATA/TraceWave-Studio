@@ -65,3 +65,27 @@ fn integrated_report_preserves_issues_when_switching_pages_and_filters()
     assert_eq!(problems.selected["id"], "failed");
     assert!(!entry.matches(problems.selected, &entry.key(last.selected)));
 }
+
+/// @brief 간격을 바로잡아도 첫 위반인 단락은 남고, 이전 간격의 열기·복사 요청은 만료한다.
+#[test]
+fn corrected_clearance_keeps_short_first_and_expires_previous_selection()
+{
+    let original = json!({"id":"gap","status":"failed","rule":"minimum_clearance","location_mm":[9.5,6.0625]});
+    let corrected = json!({"id":"gap","status":"passed","rule":"minimum_clearance","location_mm":[9.5,6.0625]});
+    let short = json!({"id":"short","status":"failed","rule":"different_net_short","location_mm":[9.5,6.0625]});
+    let missing = json!({"id":"missing","status":"not_evaluated"});
+    let before = json!({"checks":[original,missing,short],"issues":[missing,original,short]});
+    let report = json!({"checks":[corrected,missing,short],"issues":[missing,short]});
+    let inputs = RuleInputs::new();
+    let old = Entry { id:"before", request:Uuid::new_v4(), report:&before, inputs:&inputs, scope:0 };
+    assert_eq!(old.page(false, 0, None).unwrap().selected, &original);
+    let stale = old.key(&original);
+    let current = Entry { id:"after", request:Uuid::new_v4(), report:&report, ..old };
+    let problems = current.page(false, 0, Some("gap")).unwrap();
+    assert_eq!(problems.count, 2);
+    assert_eq!(problems.selected, &short);
+    let all = current.page(true, 0, Some("gap")).unwrap();
+    assert_eq!(all.selected, &corrected);
+    assert!(!current.matches(all.selected, &stale));
+    assert!(current.matches(all.selected, &current.key(all.selected)));
+}

@@ -20,7 +20,7 @@ impl RuleResults
         let total = entry.report[field].as_u64().unwrap_or_default();
         let table = div().id(format!("rule-results-table-{}", self.page_request))
             .accessibility_id("rule-results-table")
-            .role(Role::Group).aria_label("상태, 검사 종류, 대상, 설명, 동작").track_focus(&self.table)
+            .role(Role::Group).aria_label("상태, 검사 종류, 대상, 설명, 동작").track_focus(&self.table.handle())
             .focus(|style| style.border_color(rgb(0x125ca5))).border_1().border_color(rgb(0xd0d8e3))
             .p_2().min_w_0().flex_basis(px(650.)).flex_grow(2.).flex().flex_col().gap_1();
         let Some(page) = entry.page(self.include_passed, self.offset, self.selected.as_deref()) else
@@ -33,7 +33,7 @@ impl RuleResults
             {
                 "표시할 판정 행이 생략됐습니다."
             };
-            return div().flex().child(table.child(label("rule-results-no-rows", message.to_owned())));
+            return div().flex().child(table.child(self.table.track_input(label("rule-results-no-rows", message.to_owned()))));
         };
         let start = page.start;
         let end = start + page.rows.len();
@@ -43,11 +43,12 @@ impl RuleResults
         let title = format!("{}~{end}번 · 총 {count}건", start + 1);
         let controls = div().flex().flex_wrap().gap_2().items_center().child(label("rule-results-page", title))
             .when(start > 0, |row| row.child(control("rule-results-previous-page", "이전 페이지", 79)
-                .track_focus(&self.previous)
+                .track_focus(&self.previous.handle())
                 .on_click(cx.listener(move |view, _, window, cx| view.page_rule_results(&prior, false, window, cx)))))
             .when(end < count, |row| row.child(control("rule-results-next-page", "다음 페이지", 80)
-                .track_focus(&self.next)
+                .track_focus(&self.next.handle())
                 .on_click(cx.listener(move |view, _, window, cx| view.page_rule_results(&next, true, window, cx)))));
+        let controls = self.previous.track_input(self.next.track_input(controls));
         let table = table.child(controls)
             .when((count as u64) < total, |table| table.child(label("rule-results-truncated",
                 format!("검사에서 기록한 {total}건 중 {count}건을 표시할 수 있습니다."))))
@@ -69,12 +70,24 @@ impl RuleResults
                 };
                 let title = format!("{verdict} · {rule} · {subject} · {message} · {action}");
                 let active = row["id"] == page.selected["id"];
-                named_control_frame(format!("rule-results-row-{id}"), title.clone(), 81 + index as isize)
+                let target = &self.rows[index];
+                let row = named_control_frame(format!("rule-results-row-{id}"), title.clone(), 81 + index as isize)
+                    .w_full()
                     .when(active, |button| button.aria_label(format!("{title} · 선택됨")).bg(rgb(0xdceaf8)))
                     .child(columns([verdict, rule, &subject, message, action]))
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_rule_row(&key, window, cx)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_rule_row(&key, cx)));
+                let row = target.track(row).w_full();
+                // 검토를 닫거나 저장을 마치면 선택했던 검사 행을 보여 준다.
+                if active
+                {
+                    self.table.track_input(row).w_full()
+                }
+                else
+                {
+                    row
+                }
             }));
-        let detail = detail(page.selected, entry, current, cx).when_some(self.copied, |detail, copied|
+        let detail = detail(self, page.selected, entry, current, cx).when_some(self.copied, |detail, copied|
         {
             let message = match copied
             {
@@ -106,8 +119,14 @@ fn columns([status, rule, target, description, action]: [&str; 5]) -> Div
         .child(div().w(relative(0.10)).min_w_0().child(action.to_owned()))
 }
 
+/// @brief 표가 화면 밖에 있어도 상세에서 동일 위치의 규칙별 판정을 구별한다.
+fn detail_title(row: &Value, report: &Value) -> String
+{
+    format!("{} · {} · {}", verdict(row), rule_name(text(&row["rule"])), subject(row, report))
+}
+
 /// @brief 다른 개정을 볼 때도 당시의 측정값·좌표·입력 경로·출처와 복사 동작을 유지한다.
-fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+fn detail(results: &RuleResults, row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
 {
     let report = entry.report;
     let point = check_location(row);
@@ -117,7 +136,7 @@ fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Wo
     let original = key.clone();
     div().min_w_0().flex_basis(px(410.)).flex_grow(1.).flex().flex_col().gap_2().p_2().bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
         .child(section_title("선택 검사 상세"))
-        .child(label("rule-results-detail", format!("{} · {}", rule_name(text(&row["rule"])), subject(row, report))))
+        .child(label("rule-results-detail", detail_title(row, report)))
         .child(label("rule-results-message", crate::core_display::message(text(&row["message"])).to_owned()))
         .when(!row["measured"].is_null() || !row["limit"].is_null(), |detail| detail.child(label("rule-results-values", comparison)))
         .when_some(point, |detail, [x, y]| detail.child(label("rule-results-location", format!("검사 위치 · X {x:.4} mm · Y {y:.4} mm"))))
@@ -134,18 +153,48 @@ fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Wo
                 .children(conductors(row, report).enumerate().map(|(index, (id, name))|
                 {
                     let selection = entry.key(row);
-                    named_control(format!("rule-results-locate-{id}"), format!("{name} 위치"), 90 + index as isize)
+                    let location = named_control(format!("rule-results-locate-{id}"), format!("{name} 위치"), 90 + index as isize)
                         .aria_label(format!("{name} · 2D 설계에서 찾기 · {id}"))
-                        .on_click(cx.listener(move |view, _, window, cx| view.locate_rule_result(&selection, id, window, cx)))
+                        .on_click(cx.listener(move |view, _, window, cx| view.locate_rule_result(&selection, id, window, cx)));
+                    if let Some(target) = results.locations.get(index)
+                    {
+                        target.track(location)
+                    }
+                    else
+                    {
+                        div().child(location)
+                    }
                 }))
                 .when(related_input(row, entry).is_some(), |actions|
                 {
                     let selection = entry.key(row);
-                    actions.child(control("rule-results-open-input", "관련 입력 열기", 100)
-                        .on_click(cx.listener(move |view, _, window, cx| view.edit_rule_row(&selection, window, cx))))
+                    let input = control("rule-results-open-input", "관련 입력 열기", 100)
+                        .on_click(cx.listener(move |view, _, window, cx| view.edit_rule_row(&selection, window, cx)));
+                    actions.child(results.input.track(input))
                 }))
-            .child(control("rule-results-copy", "선택 결과 복사", 101)
-                .on_click(cx.listener(move |view, _, _, cx| view.copy_rule_result(&key, CopyKind::Summary, cx))))
-            .child(control("rule-results-copy-original", "선택 행 JSON 복사", 102)
-                .on_click(cx.listener(move |view, _, _, cx| view.copy_rule_result(&original, CopyKind::Original, cx)))))
+            .child(results.copy.track(control("rule-results-copy", "선택 결과 복사", 101)
+                .on_click(cx.listener(move |view, _, _, cx| view.copy_rule_result(&key, CopyKind::Summary, cx)))))
+            .child(results.original.track(control("rule-results-copy-original", "선택 행 JSON 복사", 102)
+                .on_click(cx.listener(move |view, _, _, cx| view.copy_rule_result(&original, CopyKind::Original, cx))))))
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::detail_title;
+    use serde_json::json;
+
+    /// @brief 같은 대상·위치의 미평가와 미기록은 간격 만족이나 위반과 다른 상세 판정이다.
+    #[test]
+    fn detail_keeps_the_exact_verdict_for_the_selected_rule()
+    {
+        let report = json!({"object_labels": {"first": "선 1", "second": "선 2"}});
+        for (status, expected) in [("passed", "만족"), ("failed", "위반"), ("not_evaluated", "미평가"),
+            ("not_applicable", "적용 안 함"), ("unknown", "미기록")]
+        {
+            let row = json!({"status": status, "rule": "minimum_clearance", "location_mm": [9.5, 6.0625],
+                "object_ids": ["first", "second"]});
+            assert_eq!(detail_title(&row, &report), format!("{expected} · 다른 net의 최소 간격 · 선 1 · 선 2"));
+        }
+    }
 }

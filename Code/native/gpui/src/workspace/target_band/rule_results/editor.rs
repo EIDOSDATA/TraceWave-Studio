@@ -63,7 +63,7 @@ impl Workspace
             Input::Quantity(input) =>
             {
                 let fields = self.project.desktop_rule_quantity_fields(revision, input)?;
-                let editor = RuleEditor::new(revision, input, &fields, cx)?;
+                let editor = RuleEditor::new(revision, input, &fields, cx)?.in_rule_results(window, cx);
                 if let Some(results) = &mut self.rule_results
                 {
                     editor.focus(window, cx);
@@ -110,8 +110,7 @@ impl Workspace
             }
         }
         self.scroll.set_offset(Default::default());
-        results.table.focus(window, cx);
-        results.reveal(window, cx);
+        results.table.focus_after_layout(&self.scroll, window, cx);
         cx.notify();
         true
     }
@@ -129,6 +128,7 @@ impl Workspace
             Err(error) =>
             {
                 let message = editor.focus_error(&error, window, cx);
+                editor.reveal_result_error(&self.scroll);
                 if let Some(results) = &mut self.rule_results
                 {
                     results.editor = Some(editor);
@@ -175,8 +175,7 @@ impl Workspace
             results.editor = None;
             results.error = None;
             results.copied = None;
-            results.table.focus(window, cx);
-            results.reveal(window, cx);
+            results.table.focus_after_layout(&self.scroll, window, cx);
             cx.notify();
         }
     }

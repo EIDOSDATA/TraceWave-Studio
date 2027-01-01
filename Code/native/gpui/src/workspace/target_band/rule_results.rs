@@ -4,7 +4,8 @@ use super::{RULE_INCLUSIONS, TargetBandView, Workspace, control, label, named_co
 use super::history::{CheckHistory, RuleInputs};
 use super::target_constraints::{ParameterField, number};
 use crate::{board_scene::Coordinate, workspace::{named_control_frame, navigation_control, problems_view::rule_editor::RuleEditor}};
-use gpui::{ClipboardItem, Context, Div, FocusHandle, Role, ScrollAnchor, Window, div, prelude::*, rgb};
+use crate::workspace::FocusTarget;
+use gpui::{ClipboardItem, Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::{DesktopRuleInput, Error, Project, Result};
 use uuid::Uuid;
@@ -59,20 +60,28 @@ pub(in crate::workspace) struct RuleResults
     linked_form: Option<LinkedForm>,
     copied: Option<CopyKind>,
     error: Option<String>,
-    run: FocusHandle,
-    table: FocusHandle,
-    previous: FocusHandle,
-    next: FocusHandle,
-    older: FocusHandle,
-    newer: FocusHandle,
-    anchor: ScrollAnchor,
+    close: FocusTarget,
+    scopes: [FocusTarget; RULE_INCLUSIONS.len()],
+    run: FocusTarget,
+    older: FocusTarget,
+    newer: FocusTarget,
+    filter: FocusTarget,
+    table: FocusTarget,
+    previous: FocusTarget,
+    next: FocusTarget,
+    rows: [FocusTarget; PAGE],
+    locations: [FocusTarget; 10],
+    input: FocusTarget,
+    copy: FocusTarget,
+    original: FocusTarget,
 }
 
 impl RuleResults
 {
     /// @brief 첫 화면 진입에서 실행과 이력 이동에 별도 초점을 부여한다.
-    fn new(anchor: ScrollAnchor, cx: &mut Context<Workspace>) -> Self
+    fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let mut target = |order| FocusTarget::new(order, window, cx);
         Self
         {
             open: false,
@@ -89,13 +98,20 @@ impl RuleResults
             linked_form: None,
             copied: None,
             error: None,
-            run: cx.focus_handle().tab_index(74).tab_stop(true),
-            older: cx.focus_handle().tab_index(75).tab_stop(true),
-            newer: cx.focus_handle().tab_index(76).tab_stop(true),
-            table: cx.focus_handle().tab_index(78).tab_stop(true),
-            previous: cx.focus_handle().tab_index(79).tab_stop(true),
-            next: cx.focus_handle().tab_index(80).tab_stop(true),
-            anchor,
+            close: target(70),
+            scopes: std::array::from_fn(|index| target(71 + index as isize)),
+            run: target(74),
+            older: target(75),
+            newer: target(76),
+            filter: target(77),
+            table: target(78),
+            previous: target(79),
+            next: target(80),
+            rows: std::array::from_fn(|index| target(81 + index as isize)),
+            locations: std::array::from_fn(|index| target(90 + index as isize)),
+            input: target(100),
+            copy: target(101),
+            original: target(102),
         }
     }
 
@@ -129,13 +145,6 @@ impl RuleResults
         self.reset_rows();
     }
 
-    /// @brief 표를 거쳐도 검사 범위와 이력 단추가 화면에 남도록 한다.
-    fn reveal(&self, window: &mut Window, cx: &mut Context<Workspace>)
-    {
-        self.anchor.scroll_to(window, cx);
-        window.on_next_frame(|window, _| window.refresh());
-    }
-
     /// @brief 원문 또는 입력 경로 복원에 실패하면 검사 상세를 열지 않는다.
     fn entry(&self) -> Option<Entry<'_>>
     {
@@ -163,16 +172,18 @@ impl RuleResults
         let panel = div().w_full().flex().flex_col().gap_2()
             .child(section_title("설계 규칙 검사 결과"))
             .child(label("rule-results-current", format!("저장 개정 {saved} · 현재 편집 개정 {head}")))
-            .child(div().id("rule-results-navigation").anchor_scroll(Some(self.anchor.clone())).flex().flex_wrap().gap_2()
-                .child(control("rule-results-close", "닫기", 70)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_rule_results(window, cx))))
+            .child(div().id("rule-results-navigation").flex().flex_wrap().gap_2()
+                .child(self.close.track(control("rule-results-close", "닫기", 70)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_rule_results(window, cx)))))
                 .children(RULE_INCLUSIONS.into_iter().enumerate().map(|(index, (key, title))|
                 {
-                    navigation_control(format!("rule-results-scope-{key}"), title, 71 + index as isize, self.scope == index)
-                        .on_click(cx.listener(move |view, _, _, cx| view.select_rule_results_scope(index, cx)))
+                    let target = &self.scopes[index];
+                    let button = navigation_control(format!("rule-results-scope-{key}"), title, 71 + index as isize, self.scope == index)
+                        .on_click(cx.listener(move |view, _, _, cx| view.select_rule_results_scope(index, cx)));
+                    target.track(button)
                 }))
-                .when(head == saved, |row| row.child(control("rule-results-run", "현재 개정 검사", 74)
-                    .track_focus(&self.run).on_click(cx.listener(|view, _, window, cx| view.run_rule_results(window, cx)))))
+                .when(head == saved, |row| row.child(self.run.track(control("rule-results-run", "현재 개정 검사", 74)
+                    .on_click(cx.listener(|view, _, window, cx| view.run_rule_results(window, cx))))))
                 .child(self.history_controls(cx)))
             .when(head != saved, |panel| panel.child(label("rule-results-unsaved",
                 "현재 편집 개정을 저장한 뒤 다시 검사할 수 있습니다.".to_owned())))
@@ -230,11 +241,12 @@ impl RuleResults
         };
         div().flex().flex_wrap().gap_2().items_center()
             .child(label("rule-results-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
-            .when(position > 0, |row| row.child(control("rule-results-older", "이전 검사", 75).track_focus(&self.older)
-                .on_click(cx.listener(move |view, _, window, cx| view.show_rule_report(&older, position - 1, window, cx)))))
-            .when(position + 1 < count, |row| row.child(control("rule-results-newer", "다음 검사", 76).track_focus(&self.newer)
-                .on_click(cx.listener(move |view, _, window, cx| view.show_rule_report(&newer, position + 1, window, cx)))))
-            .when(self.history.report.is_some(), |row| row.child(control("rule-results-show-all", filter, 77)
+            .when(position > 0, |row| row.child(self.older.track(control("rule-results-older", "이전 검사", 75)
+                .on_click(cx.listener(move |view, _, window, cx| view.show_rule_report(&older, position - 1, window, cx))))))
+            .when(position + 1 < count, |row| row.child(self.newer.track(control("rule-results-newer", "다음 검사", 76)
+                .on_click(cx.listener(move |view, _, window, cx| view.show_rule_report(&newer, position + 1, window, cx))))))
+            .when(self.history.report.is_some(), |row| row.child(self.filter.track(
+                control("rule-results-show-all", filter, 77)
                 .on_click(cx.listener(|view, _, _, cx|
                 {
                     if let Some(results) = &mut view.rule_results
@@ -243,7 +255,7 @@ impl RuleResults
                         results.reset_rows();
                         cx.notify();
                     }
-                }))))
+                })))))
     }
 }
 
