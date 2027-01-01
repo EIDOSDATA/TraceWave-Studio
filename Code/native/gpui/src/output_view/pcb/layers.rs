@@ -130,6 +130,16 @@ fn meaning(row: &Value, footprint: bool) -> &'static str
     }
 }
 
+/// @brief 원본 층 이름과 일치할 때만 코어가 덧붙인 좌표와 축척의 구분 기호를 바꾼다.
+fn picture_description(layer: &str, caption: &str) -> String
+{
+    if caption.strip_prefix(layer) == Some(" / 위에서 본 원본 좌표 / 1:1")
+    {
+        return format!("{layer} · 위에서 본 원본 좌표 · 1:1");
+    }
+    caption.to_owned()
+}
+
 impl OutputView
 {
     /// @brief 서비스가 그린 원본 좌표를 사용해 사용 중인 층만 선택 가능하게 표시한다.
@@ -139,6 +149,8 @@ impl OutputView
         let footprint = self.pcb.format() == "kicad_mod";
         let meta = &self.preview["pcb_preview"];
         let layers = rows(&meta["layers"]);
+        let active = layers.iter().find(|row| row["id"] == meta["view_layer_id"])
+            .and_then(|row| row["name"].as_str()).unwrap_or("미기록");
         let files = rows(&self.preview["desktop_cam"]["job"]["FilesAttributes"]);
         let picture = rows(&self.preview["pages"]).first().map(|page|
         {
@@ -154,11 +166,9 @@ impl OutputView
                         layer_key(view, &source, event, window, cx);
                     }))
                 })
-                .child(paper::preview_panel(Rc::new(page.clone()), description.to_owned(),
+                .child(paper::preview_panel(Rc::new(page.clone()), picture_description(active, description),
                     "pcb-preview-image", 196., Some(&self.pcb.picture.handle())))
         });
-        let active = layers.iter().find(|row| row["id"] == meta["view_layer_id"])
-            .and_then(|row| row["name"].as_str()).unwrap_or("미기록");
         let included = layers.iter().filter(|row| row["selected"] == true).count();
         let count = format!("포함 {included}개 · 제외 {}개", layers.len() - included);
         let list = &self.pcb.layers;
@@ -282,5 +292,24 @@ impl OutputView
                 div().id(id.clone()).accessibility_id(id).col_span(spans[i + 1]).role(Role::Cell).aria_column_index(i + 1)
                     .min_w_0().aria_label(text.clone()).child(text)
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::picture_description;
+
+    /// @brief 층 이름의 빗금과 다른 좌표 설명은 원문 그대로 둔다.
+    #[test]
+    fn picture_keeps_the_source_layer_name()
+    {
+        let mask = "상부 마스크 / 명시 사용";
+        let label = format!("{mask} / 위에서 본 원본 좌표 / 1:1");
+        assert_eq!(picture_description(mask, &label), "상부 마스크 / 명시 사용 · 위에서 본 원본 좌표 · 1:1");
+        assert_eq!(picture_description("상부 마스크", &label), label);
+        assert_eq!(picture_description(mask, mask), mask);
+        let other = format!("{mask} / 부품 원점 / 2:1");
+        assert_eq!(picture_description(mask, &other), other);
     }
 }
