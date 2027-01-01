@@ -32,7 +32,7 @@ pub(super) struct TargetConstraints
     report: Value,
     return_focus: FocusHandle,
     edit_focus: FocusHandle,
-    first_check_focus: FocusHandle,
+    check_focus: [crate::workspace::FocusTarget; BOARD_LIMITS.len()],
     parameters_focus: FocusHandle,
     parameters: Option<ParameterConstraints>,
     connections_focus: FocusHandle,
@@ -198,10 +198,10 @@ impl Workspace
                         self.scroll.set_offset(Default::default());
                         return_focus.focus(window, cx);
                         let edit_focus = cx.focus_handle().tab_index(66).tab_stop(true);
-                        let first_check_focus = cx.focus_handle().tab_index(140).tab_stop(true);
+                        let check_focus = std::array::from_fn(|index| crate::workspace::FocusTarget::new(140 + index as isize, window, cx));
                         let mut constraints = TargetConstraints
                         {
-                            report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
+                            report, return_focus, edit_focus, check_focus, draft: None, error: None,
                             parameters_focus: cx.focus_handle().tab_index(70).tab_stop(true), parameters: None,
                             connections_focus: cx.focus_handle().tab_index(71).tab_stop(true),
                             manufacturing_focus: cx.focus_handle().tab_index(72).tab_stop(true),

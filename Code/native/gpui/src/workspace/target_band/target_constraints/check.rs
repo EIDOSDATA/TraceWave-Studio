@@ -41,6 +41,12 @@ fn board_rows(report: &Value) -> impl Iterator<Item = &Value>
     })
 }
 
+/// @brief 일부 항목이 생략된 검사도 화면에 표시된 한계 순서로 초점 위치를 찾는다.
+fn selected_position(report: &Value, selected: &str) -> Option<usize>
+{
+    board_rows(report).position(|row| row["id"].as_str() == Some(selected))
+}
+
 impl TargetConstraints
 {
     /// @brief 개정이 바뀌면 첫 위반 또는 첫 검사 행으로 선택을 옮긴다.
@@ -90,17 +96,19 @@ impl TargetConstraints
                     Some("passed") => 0x176343,
                     _ => 0x425970,
                 };
-                Some(div().flex_1().min_w(px(210.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
+                let focus = &self.check_focus[index];
+                let card = div().flex_1().min_w(px(210.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
                     .child(named_control_frame(format!("target-rule-check-row-{}", text(&row["rule"])),
                         format!("{title} · {status}"), 140 + index as isize)
                         .flex().flex_col().gap_1()
                         .child(title.to_owned())
                         .child(div().text_sm().text_color(rgb(color)).child(summary))
-                        .when(index == 0, |action| action.track_focus(&self.first_check_focus))
+                        .track_focus(&focus.handle())
                         .when(active, |action| action.aria_label(format!("선택됨 · {title} · {status}")).bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |view, _, _, cx| view.select_target_constraint_check_row(&id, cx))))
                     .child(label(format!("target-rule-check-values-{}", text(&row["rule"])),
-                        format!("측정값 {} · 한계 {}", number(&row["measured"], unit), number(&row["limit"], unit)))))
+                        format!("측정값 {} · 한계 {}", number(&row["measured"], unit), number(&row["limit"], unit))));
+                Some(focus.track_group(card, |parts| parts.first()))
             }));
         let counts = &report["counts"];
         let old = if earlier { "이전 검사 개정" } else { "검사 개정" };
@@ -186,9 +194,10 @@ impl Workspace
                                     parameters.check_focus.focus(window, cx);
                                 }
                             }
-                            else if rules.selected_check.is_some()
+                            else if let (Some(report), Some(selected)) = (&rules.history.report, &rules.selected_check)
+                                && let Some(index) = selected_position(report, selected)
                             {
-                                rules.first_check_focus.focus(window, cx);
+                                rules.check_focus[index].focus_after_layout(&self.scroll, window, cx);
                             }
                             rules.error = None;
                             if rules.parameters.is_none() || window.viewport_size().width >= px(super::parameters::PAIRED_WIDTH)
@@ -236,9 +245,39 @@ impl Workspace
     fn select_target_constraint_check_row(&mut self, row: &str, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            && let Some(report) = &rules.history.report
+            && let Some(index) = selected_position(report, row)
         {
+            // 선택 문구의 줄 수가 달라져도 판정과 한계 수치가 함께 보이게 한다.
+            rules.check_focus[index].reveal_after_layout(&self.scroll);
             rules.selected_check = Some(row.to_owned());
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::selected_position;
+    use serde_json::json;
+
+    /// @brief 첫 위반이 X 이외에 있거나 앞선 항목이 빠져도 검사 카드와 초점이 어긋나지 않는다.
+    #[test]
+    fn board_check_focus_follows_visible_cards_including_issues()
+    {
+        let report = json!({
+            "checks": [
+                {"rule": "board_containment", "id": "outside"},
+                {"rule": "board_thickness_max", "id": "depth"},
+                {"rule": "board_width_max", "id": "x"}
+            ],
+            "issues": [{"rule": "board_height_max", "id": "y", "status": "failed"}]
+        });
+        assert_eq!(selected_position(&report, "x"), Some(0));
+        assert_eq!(selected_position(&report, "y"), Some(1));
+        assert_eq!(selected_position(&report, "depth"), Some(2));
+        assert_eq!(selected_position(&report, "outside"), None);
+        assert_eq!(selected_position(&report, "old"), None);
     }
 }

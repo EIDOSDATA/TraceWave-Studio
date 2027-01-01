@@ -75,6 +75,12 @@ fn display_unit(unit: &str) -> &str
     }
 }
 
+/// @brief 색상과 별도로 화면과 읽기 이름에 현재 선택을 알린다.
+fn choice_caption(title: &str, selected: bool) -> String
+{
+    if selected { format!("{title} · 선택됨") } else { title.to_owned() }
+}
+
 impl LimitDraft
 {
     /// @brief 편집과 교정 안내가 동일한 단위 이름을 사용한다.
@@ -164,9 +170,10 @@ impl LimitDraft
         let modes = div().flex().flex_wrap().gap_1().children([LimitMode::Value, LimitMode::Missing, LimitMode::NotApplicable]
             .into_iter().enumerate().map(|(position, mode)| {
                 let selected = self.mode == mode;
-                named_control(format!("target-rule-draft-{key}-{}", mode.key()), mode.label(), base + position as isize)
+                let caption = choice_caption(mode.label(), selected);
+                named_control(format!("target-rule-draft-{key}-{}", mode.key()), caption.clone(), base + position as isize)
                     .track_focus(&self.modes[position]).role(Role::RadioButton)
-                    .aria_label(format!("{} {}", self.title, mode.label())).aria_selected(selected)
+                    .aria_label(format!("{} {caption}", self.title)).aria_selected(selected)
                     .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, window, cx| activate(view, mode, window, cx)))
@@ -262,8 +269,9 @@ impl ConstraintDraft
             .role(Role::Group).aria_label("연결 제조 규칙").flex().flex_wrap().gap_2()
             .children(self.profiles.iter().enumerate().map(|(index, (id, name))| {
                 let selected = *id == self.profile;
-                named_control(format!("target-rule-draft-profile-{index}"), name.clone(), 150)
-                    .aria_label(format!("제조 규칙 {name}")).aria_selected(selected)
+                let caption = choice_caption(name, selected);
+                named_control(format!("target-rule-draft-profile-{index}"), caption.clone(), 150)
+                    .aria_label(format!("제조 규칙 {caption}")).aria_selected(selected)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| view.set_constraint_manufacturing(command, index, cx)))
             }));
@@ -313,5 +321,22 @@ impl ConstraintDraft
         let reason = self.reason.read(cx).committed_value().map(str::trim)
             .ok_or(Error::Schema("변경 사유의 입력 조합을 마치십시오."))?.to_owned();
         Ok((Value::Object(values), reason))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{LimitMode, choice_caption};
+
+    /// @brief 한계의 세 가지 방식과 제조 규칙 모두 선택이 바뀔 때 원래 이름을 보존한다.
+    #[test]
+    fn selection_marker_is_exclusive_to_current_board_choice()
+    {
+        for name in [LimitMode::Value.label(), LimitMode::Missing.label(), LimitMode::NotApplicable.label(), "독립 제조 규칙"]
+        {
+            assert_eq!(choice_caption(name, true), format!("{name} · 선택됨"));
+            assert_eq!(choice_caption(name, false), name);
+        }
     }
 }
