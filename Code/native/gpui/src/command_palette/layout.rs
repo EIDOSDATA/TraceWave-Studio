@@ -13,7 +13,8 @@ fn columns(command: &str, area: &str, state: &str, shortcut: Option<String>) -> 
             .child(command.to_owned())
             .when_some(shortcut, |cell, key| cell.child(div().flex_none().pr_2().child(key))))
         .child(div().w(relative(0.17)).min_w_0().child(area.to_owned()))
-        .child(div().flex_1().min_w_0().child(state.to_owned()))
+        .child(div().flex_1().min_w_0().flex().flex_wrap().gap_x_1()
+            .children(state.split_whitespace().map(|word| div().flex_none().max_w_full().child(word.to_owned()))))
 }
 
 /// @brief 기본 배색에서만 강조색을 쓰고 Windows 대비 모드에서는 시스템 색상 쌍을 유지한다.
@@ -30,7 +31,7 @@ struct Colors
     accent_ink: u32,
 }
 
-/// @brief 저장 상태와 개정은 별도 칸에 고정하고 긴 이름은 접근성 설명에 원문을 보존한다.
+/// @brief 선택 이름과 개정이 한 줄에 들어가지 않으면 개정을 다음 줄에 두고 보조 기술에는 원문을 유지한다.
 fn command_context(studio: &Studio, colors: Colors, cx: &Context<Studio>) -> Stateful<Div>
 {
     if let Some(workspace) = &studio.workspace
@@ -39,9 +40,9 @@ fn command_context(studio: &Studio, colors: Colors, cx: &Context<Studio>) -> Sta
         let full = format!("{name} · {revision}");
         div().id("command-context").accessibility_id("command-context")
             .role(Role::Label).aria_label(full.clone()).aria_value(full).text_sm().text_color(rgb(colors.ink))
-            .w_full().flex().items_center().gap_2()
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(div().flex_none().max_w_full().truncate().child(revision))
+            .w_full().flex().flex_wrap().items_center().justify_between().gap_x_2()
+            .child(div().flex_none().max_w_full().truncate().child(name))
+            .child(div().flex_none().max_w_full().child(revision))
     }
     else
     {

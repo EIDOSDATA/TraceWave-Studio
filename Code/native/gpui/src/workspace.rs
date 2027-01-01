@@ -100,7 +100,7 @@ pub struct Workspace
     port_view_focus: Option<focus_reveal::FocusTarget>,
     board_name_focus: Option<FocusHandle>,
     board_save_focus: Option<focus_reveal::FocusTarget>,
-    conductor_name_focus: Option<FocusHandle>,
+    conductor_name_focus: Option<FocusTarget>,
     geometry_draft: Option<draw_geometry::Draft>,
     drawing_tool_focus: Option<board_tools::Toolbar>,
     physical_focus: Option<[FocusHandle; 5]>,
@@ -834,7 +834,7 @@ impl Workspace
                     .when_some(self.board_name_focus.as_ref().filter(|_| self.drawing.board_name.is_some()),
                         |actions, focus| actions.child(self.name_button(None, focus, cx)))
                     .when_some(self.conductor_name_focus.as_ref().zip(selected),
-                        |actions, (focus, id)| actions.child(self.name_button(Some(id), focus, cx))))
+                        |actions, (focus, id)| actions.child(focus.track_input(self.name_button(Some(id), &focus.handle(), cx)))))
                 .when(!editing && !unsaved && history.can_undo, |actions| actions.child(
                     control("undo-conductor", "실행 취소", 14)
                         .on_click(cx.listener(|view, _, _, cx| view.history_command(true, cx))),
@@ -1205,7 +1205,7 @@ impl Render for Workspace
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));
         self.port_view_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(42, window, cx));
         self.board_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(44).tab_stop(true));
-        self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true));
+        self.conductor_name_focus.get_or_insert_with(|| FocusTarget::new(45, window, cx));
         let detail = if let Some(name) = self.object_name.as_ref()
         {
             name.render(self.error.as_deref(), cx).into_any_element()

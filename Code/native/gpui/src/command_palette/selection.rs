@@ -56,6 +56,13 @@ impl Selection
         self.shortcuts == shortcuts
     }
 
+    /// @brief 검색 입력이 먼저 바뀌고 관찰 통지가 도착하기 전에도 이전 행과 실행 단추를 거절한다.
+    pub(super) fn accepts_action(&self, generation: Uuid, shortcuts: Uuid, committed: Option<&str>) -> bool
+    {
+        self.generation == generation && self.current_shortcuts(shortcuts)
+            && !self.composing && committed == Some(self.query.as_str())
+    }
+
     /// @brief 커서만 옮겼을 때는 선택을 보존하고 같은 한글의 조합과 확정은 구분한다.
     pub(super) fn update_query(&mut self, value: &str, composing: bool) -> bool
     {

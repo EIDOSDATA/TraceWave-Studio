@@ -173,3 +173,31 @@ fn shortcut_round_trip_invalidates_selection_and_click()
     assert!(!selection.click(Command::Rename, 2));
     assert_eq!(selection.selected(), Some(Command::Rename));
 }
+
+/// @brief 활성 실행 단추도 검색어 교체, 키 재지정, 한글 조합 및 창 재진입 후에는 다시 사용하지 않는다.
+#[test]
+fn active_action_requires_the_rendered_query_and_shortcuts()
+{
+    let mut selection = super::Selection::new();
+    let f4 = uuid::Uuid::new_v4();
+    let f5 = uuid::Uuid::new_v4();
+    selection.update_shortcuts(f4);
+    selection.update_query("rename F4", false);
+    selection.choose(Command::Rename);
+    let active = selection.generation();
+    assert!(selection.accepts_action(active, f4, Some("rename F4")));
+    assert!(!selection.accepts_action(active, f4, Some("rename F5")));
+    assert!(!selection.accepts_action(active, f4, None));
+    assert!(!selection.accepts_action(active, f5, Some("rename F4")));
+    selection.update_shortcuts(f5);
+    selection.update_query("rename F5", false);
+    assert!(!selection.accepts_action(active, f5, Some("rename F5")));
+    let current = selection.generation();
+    assert!(selection.accepts_action(current, f5, Some("rename F5")));
+    selection.update_query("rename F5", true);
+    assert!(!selection.accepts_action(selection.generation(), f5, Some("rename F5")));
+    let mut reopened = super::Selection::new();
+    reopened.update_shortcuts(f5);
+    reopened.update_query("rename F5", false);
+    assert!(!reopened.accepts_action(current, f5, Some("rename F5")));
+}

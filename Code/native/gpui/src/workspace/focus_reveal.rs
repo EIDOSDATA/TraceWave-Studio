@@ -351,6 +351,19 @@ mod tests
         assert_eq!(delta(210., 240.), px(0.));
     }
 
+    /// @brief 도체 이름 변경에 진입하거나 취소로 복귀하면 단추와 원래 선택이 도크 위에 남는다.
+    #[test]
+    fn conductor_rename_and_return_keep_the_selection_in_view()
+    {
+        // 144 DPI에서 작업 영역의 양 끝에 두는 여백은 화면 기준 9픽셀이다.
+        let top = px(385. + 9.);
+        let bottom = px(889. - 9.);
+        let delta = offset_delta(top, bottom, px(1071.), px(1118.));
+        assert_eq!(delta, px(-238.));
+        assert!(px(909.) + delta >= top && px(1002.) + delta <= bottom);
+        assert_eq!(offset_delta(top, bottom, px(1071.) + delta, px(1118.) + delta), px(0.));
+    }
+
     /// @brief 도크가 커져 버튼보다 좁아진 영역에서도 시작 위치가 위아래로 흔들리지 않는다.
     #[test]
     fn tall_target_keeps_its_top_visible()

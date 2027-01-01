@@ -134,7 +134,7 @@ impl Workspace
             }
             Rename =>
             {
-                let focus = self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true)).clone();
+                let focus = self.conductor_name_focus.get_or_insert_with(|| super::FocusTarget::new(45, window, cx)).handle();
                 self.open_object_name("geometry", self.selected, focus, window, cx);
             }
             Properties => self.open_geometry_properties(window, cx),
