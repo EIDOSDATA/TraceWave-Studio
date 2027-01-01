@@ -124,7 +124,13 @@ pub(super) fn native_settings(document: &Value, public: &Value) -> Result<Value>
             message:"선언한 설계 제약/연결/제조 규칙 위반을 해결하십시오.", details:violation["details"].clone()});
     }
     let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("해석할 프로젝트의 이름이 필요합니다."))?;
-    native_pcb_settings(public,name)
+    let native = native_pcb_settings(public,name)?;
+    // 공개 미리보기와 데스크톱 실행 준비에는 같은 사유와 편집할 입력 위치를 제공한다.
+    if let Some((path, reason)) = crate::pcb_scope::restriction(document)?
+    {
+        return Err(Error::Unsupported(reason).at_field(path));
+    }
+    Ok(native)
 }
 
 /// @brief 첫 차단의 원문과 객체 경로를 보존하고 같은 규칙 판정 ID는 한 번만 보고한다.

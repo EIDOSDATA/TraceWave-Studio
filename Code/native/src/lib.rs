@@ -10,6 +10,7 @@ mod inspection;
 mod jobs;
 mod mesh;
 mod native_process;
+mod pcb_scope;
 mod pcb_selection;
 mod physical_setup;
 mod project;

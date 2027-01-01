@@ -19,6 +19,28 @@ fn result(time: &str, cad: Result<&str, &str>) -> DesktopRuntimeCheck
     }
 }
 
+/// @brief 검사 전과 성공 후에도 프로그램 응답만으로 해석이나 물리 정확도를 보장하지 않는다.
+#[test]
+fn local_executable_probe_is_separate_from_measurement_and_simulation()
+{
+    let before = components::guidance(false, None);
+    let success = result("응답", Ok("형상 유효"));
+    let after = components::guidance(false, Some(&success));
+    for message in [&before, &after]
+    {
+        assert!(message.contains("이 PC에서 CAD와 openEMS 실행 파일의 경로와 응답"));
+        assert!(message.contains("계측기는 필요 없습니다"));
+    }
+    assert!(before.contains(super::Scope::Active.caption()));
+    assert!(!before.contains("응답했습니다"));
+    assert!(after.contains("응답했습니다"));
+    assert!(after.contains("실제 설계 검증은 프로젝트에서"));
+    for limit in ["응답과 버전 확인", "FDTD 해석 미수행", "물리 정확도 미평가", "자동 설치 없음"]
+    {
+        assert!(components::SCOPE.contains(limit));
+    }
+}
+
 /// @brief 파일 없음만 요약하고 접근 거절 등 원인이 다른 오류의 안내를 보존한다.
 #[test]
 fn missing_file_summary_preserves_other_failures()
@@ -87,6 +109,10 @@ fn worker_failure_is_named_for_both_probe_targets()
     {
         check.cad = cad_ok.then(String::new).ok_or_else(String::new);
         check.openems = engine_ok.then(String::new).ok_or_else(String::new);
+        let note = components::guidance(false, Some(&check));
+        assert!(note.contains("경로와 연결"));
+        assert!(note.contains("설계 편집과 저장 결과 조회"));
+        assert!(!note.contains("응답했습니다"));
         let active = status(Some(&check));
         let draft = components::candidate_status(Some(&check));
         assert!(active.starts_with("적용 경로") && active.ends_with(worker));
@@ -107,6 +133,9 @@ fn changed_lookup_waits_for_a_fresh_applied_probe()
     assert!(applied.changed);
     assert!(applied.response(&original).is_none());
     assert!(applied.response(&other).is_none());
+    let note = components::guidance(applied.changed, applied.response(&original));
+    assert!(note.contains("적용 경로 검사를 다시 실행"));
+    assert!(!note.contains("응답했습니다"));
     applied.record(&original, &result("복구 검사", Ok("설치")), &Outcome::Active);
     assert!(!applied.changed);
     assert_eq!(applied.response(&original).unwrap().checked_at, "복구 검사");

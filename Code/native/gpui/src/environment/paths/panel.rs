@@ -83,7 +83,7 @@ impl EnvironmentView
             heading = heading.child(message(&format!("environment-path-response-{id}"),
                 format!("{scope} · {version}"), palette.success));
         }
-        // 선택 단추에 초점이 와도 사용자 선택과 검사 후보가 바로 위에서 잘리지 않게 한다.
+        // 두 단추가 공유하는 위치를 사용자 선택과 검사 후보에 한 번만 연결한다.
         let index = worker as usize * 2;
         let choice = choice_lines(id, selected.as_deref(), future.as_deref(), pending && active != future, palette)
             .id(format!("environment-path-selection-{id}"))
@@ -112,7 +112,7 @@ impl EnvironmentView
                 let automatic = self.bound_command(format!("environment-default-{id}"), "자동 검색 사용", 7 + index as isize,
                     palette, cx, move |view, window, cx| view.change_worker(worker, None, window, cx))
                     .aria_label(format!("{title} 자동 검색 사용"));
-                buttons = buttons.child(editor.controls[index + 1].track(automatic));
+                buttons = buttons.child(automatic.track_focus(&editor.controls[index + 1].focus));
             }
             column = column.child(buttons);
         }

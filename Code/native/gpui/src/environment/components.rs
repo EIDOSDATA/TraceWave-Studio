@@ -38,6 +38,23 @@ pub(super) fn candidate_status(check: Option<&DesktopRuntimeCheck>) -> String
     format!("미적용 후보 경로 · {result}")
 }
 
+/// @brief 이 PC에서 실행 파일의 응답을 확인하는 범위와 별도 검증 항목을 구분한다.
+pub(super) const SCOPE: &str = "응답과 버전 확인 · FDTD 해석 미수행 · 물리 정확도 미평가 · 자동 설치 없음";
+
+/// @brief 계측기 연결과 구분하고 현재 적용 경로의 응답에 맞는 다음 동작을 안내한다.
+pub(super) fn guidance(changed: bool, checked: Option<&DesktopRuntimeCheck>) -> String
+{
+    let next = match checked
+    {
+        _ if changed => "자동 검색 경로가 바뀌었습니다. 적용 경로 검사를 다시 실행하세요.",
+        None => "‘적용 경로 검사’를 실행하세요.",
+        Some(row) if row.cad.is_err() || row.openems.is_err() =>
+            "‘경로와 연결’에서 적용 경로를 확인하세요. 설계 편집과 저장 결과 조회는 계속할 수 있습니다.",
+        Some(_) => "두 프로그램이 응답했습니다. 실제 설계 검증은 프로젝트에서 진행하세요.",
+    };
+    format!("이 PC에서 CAD와 openEMS 실행 파일의 경로와 응답을 확인합니다. 계측기는 필요 없습니다. {next}")
+}
+
 impl EnvironmentView
 {
     /// @brief 진행 중인 대상은 요청 시점에 고정하고 응답 후에는 현재 탭의 대상을 표시한다.
@@ -63,18 +80,7 @@ impl EnvironmentView
     {
         let checked = self.applied.response(&self.paths);
         let pending = checked.is_none_or(|row| row.cad.is_err() || row.openems.is_err());
-        let note = if self.applied.changed
-        {
-            "자동 검색 경로가 바뀌었습니다. 아래 경로를 확인하고 적용 경로 검사를 다시 실행하십시오."
-        }
-        else if pending
-        {
-            "작업자 연결을 확인하십시오. 설계 편집과 저장 결과 조회는 계속할 수 있습니다."
-        }
-        else
-        {
-            "두 작업자가 연결 검사에 응답했습니다. 실제 설계 검증은 프로젝트에서 진행하십시오."
-        };
+        let note = guidance(self.applied.changed, checked);
         let (timestamp, color) = if self.applied.changed
         {
             ("자동 검색 경로 변경 · 적용 경로 검사 전".to_owned(), palette.caution)
@@ -101,14 +107,14 @@ impl EnvironmentView
             ("gui", "GPUI 본창", Some(Ok(env!("CARGO_PKG_VERSION"))), "환경설정에서 표시 조정", ""),
             ("core", "Rust 코어", Some(Ok(DesktopRuntimeCheck::core_version())), "프로젝트 개정 확인", ""),
             ("cad", "OCCT CAD 작업자", checked.map(|row| row.cad.as_deref()), "진단 기록 확인",
-                "경로와 연결에서 CAD 실행 파일과 OCCT 라이브러리를 확인하십시오."),
+                "경로와 연결에서 CAD 실행 파일과 OCCT 라이브러리를 확인하세요."),
             ("openems", "openEMS와 CSXCAD", checked.map(|row| row.openems.as_deref()), "진단 기록 확인",
-                "경로와 연결에서 openEMS와 같은 배포본의 CSXCAD를 확인하십시오."),
+                "경로와 연결에서 openEMS와 같은 배포본의 CSXCAD를 확인하세요."),
         ]
         {
             let (state, detail, action, color) = match response
             {
-                None => ("검사 대기", "연결 검사에서 읽습니다.", "연결 검사", palette.ink),
+                None => ("검사 대기", "검사 후 표시합니다.", super::Scope::Active.caption(), palette.ink),
                 Some(Err(error)) => ("확인 필요", error_summary(error), failed, palette.caution),
                 Some(Ok(version)) => ("응답 확인", version, next, palette.success),
             };
@@ -140,11 +146,10 @@ impl EnvironmentView
             .child(table)
             .child(div().px_3().py_2().bg(rgb(palette.header))
                 .border_l_2().border_color(rgb(highlight))
-                .child(label("environment-guidance", note.to_owned()).text_color(rgb(highlight))))
+                .child(label("environment-guidance", note).text_color(rgb(highlight))))
             .child(active_path("cad", "CAD 적용 경로", self.paths.cad.as_deref(), palette))
             .child(active_path("openems", "openEMS 적용 경로", self.paths.openems.as_deref(), palette))
-            .child(label("environment-scope", "연결과 버전만 확인 · 물리 정확도 미평가 · 자동 설치 없음".to_owned())
-                .text_color(rgb(palette.ink)))
+            .child(label("environment-scope", SCOPE.to_owned()).text_color(rgb(palette.ink)))
     }
 }
 

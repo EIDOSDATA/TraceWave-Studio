@@ -107,15 +107,10 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
     let board = &document["board"];
     let outline = &board["outline"];
     let frame = &document["frames"]["board"];
-    let rotation: [[f64; 3]; 3] = serde_json::from_value(frame["rotation"].clone())?;
-    let translation: [f64; 3] = serde_json::from_value(frame["translation_si"].clone())?;
-    if outline["kind"] != "rectangle" || frame["id"] != board["frame_id"]
-        || rotation != [[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]] || translation != [0.,0.,0.]
-        || board.get("cutouts").is_some_and(|cuts| cuts.as_array().is_none_or(|items| !items.is_empty()))
-        || document.get("pcb").is_some() || document["extensions"].get("rfad.physical_setup").is_some()
-        || !items(&document["environment"])?.is_empty()
+    // 네이티브 연구는 개별 후보의 미지원 분류를 직접 판별한다.
+    if let Some((_, reason)) = crate::pcb_scope::restriction(document)?
     {
-        return Err(Error::Unsupported("항등 기판 좌표계의 절삭 없는 직사각 PCB를 지원합니다."));
+        return Err(Error::Unsupported(reason));
     }
     let size = [length(document, &outline["width"])?, length(document, &outline["height"])?];
     if size.iter().any(|dimension| *dimension <= 0.0)

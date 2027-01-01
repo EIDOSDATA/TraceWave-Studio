@@ -18,8 +18,15 @@ impl Target
     /// @brief 고정 명령에 가려진 단추는 각 목록에 연결한 스크롤 영역 안으로 옮긴다.
     pub(super) fn new(order: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<EnvironmentView>) -> Self
     {
+        Self::with_anchor(order, ScrollAnchor::for_handle(scroll.clone()), window, cx)
+    }
+
+    /// @brief 서로 다른 단추로 Tab 이동 시 같은 경로를 계속 표시할 수 있도록 기준 위치를 공유한다.
+    pub(super) fn with_anchor(
+        order: isize, anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<EnvironmentView>,
+    ) -> Self
+    {
         let focus = cx.focus_handle().tab_index(order).tab_stop(true);
-        let anchor = ScrollAnchor::for_handle(scroll.clone());
         let position = anchor.clone();
         let watch = cx.on_focus(&focus, window, move |_, window, cx|
         {

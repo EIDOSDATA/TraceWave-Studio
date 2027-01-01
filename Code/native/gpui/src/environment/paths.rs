@@ -116,12 +116,17 @@ impl Editor
             Ok(paths) => (Some(paths), Notice::Idle),
             Err(error) => (None, Notice::Failed(error)),
         };
+        // 작업자별로 실행 파일 선택과 자동 검색 단추가 같은 선택 경로를 화면에 유지한다.
+        let choices: [ScrollAnchor; 2] = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
         Self
         {
             directory, saved, preview: draft.resolve(), draft, checked: None, choosing: false, notice,
             columns: std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone())),
             last_worker: Worker::Cad,
-            controls: std::array::from_fn(|index| actions::Target::new(6 + index as isize, scroll, window, cx)),
+            controls: std::array::from_fn(|index|
+            {
+                actions::Target::with_anchor(6 + index as isize, choices[index / 2].clone(), window, cx)
+            }),
         }
     }
 

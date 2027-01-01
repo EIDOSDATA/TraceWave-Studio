@@ -1,6 +1,7 @@
 //! @brief 공개 미리보기와 데스크톱의 차단 판정과 기록 무변경을 대조한다.
 
 mod recorded;
+mod project_scope;
 
 use super::*;
 use std::fs;
