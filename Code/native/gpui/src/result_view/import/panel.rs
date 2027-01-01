@@ -75,7 +75,7 @@ impl ImportView
                     .child(draft.port_summary())
                     .when(matches!(state, ReviewState::Ready | ReviewState::Stale), |panel| panel.child(
                         self.ports_focus.track(self.visit.invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
-                    .child(draft.channel_controls(&self.channel_focus, cx))
+                    .child(draft.channel_controls(&self.channel_focus, self.visit, cx))
                     .child(Area::Samples.track(self, draft.command, section("import-review-samples", "가져오기 검토")
                         .child(draft.samples(self, cx)), cx));
             }

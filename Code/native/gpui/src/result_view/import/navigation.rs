@@ -118,10 +118,12 @@ impl Pager
                                 return None;
                             }
                             let count = draft.sample_count();
-                            let mut offset = draft.samples.page();
-                            let focus = import.samples.shift(&mut offset, count, ROWS_PER_PAGE, next)?;
+                            let (offset, direction) = destination(offset, count, ROWS_PER_PAGE, next)?;
                             draft.samples.select_row(offset);
-                            Some(focus)
+                            // 마지막 한 행에서 네 행으로 돌아오면 같은 단추도 도크 아래로 밀릴 수 있다.
+                            let target = import.samples.target(direction);
+                            target.reveal_after_layout(&import.viewport);
+                            Some(target.handle())
                         }
                         else if let ImportFormat::Csv(columns) = &draft.format
                         {

@@ -155,7 +155,7 @@ impl ResultView
             study: StudyView::new(scroll, window, cx),
             sweep: SweepView::new(cx),
             export: ExportView::new(scroll, window, cx),
-            import: ImportView::new(window, cx),
+            import: ImportView::new(scroll, window, cx),
             measurement: MeasurementView::new(window, cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::new(scroll, window, cx),

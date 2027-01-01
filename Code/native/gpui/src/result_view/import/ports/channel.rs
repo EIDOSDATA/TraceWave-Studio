@@ -1,8 +1,7 @@
 //! @brief 파일의 입력·출력 포트 축을 독립적으로 이동해 같은 검토 후보의 채널을 선택한다.
 
-use super::super::{FocusTarget, Tab, Workspace, control, status};
+use super::super::{FocusTarget, Tab, Workspace, control, status, visit::Visit};
 use super::Draft;
-use crate::result_view::workbench::command;
 use gpui::{Context, Div, div, prelude::*};
 
 /// @brief 포트 번호가 두 자리이면 S111처럼 모호해지는 이름을 행과 열로 구분한다.
@@ -41,7 +40,7 @@ impl Draft
 
     /// @brief 두 포트 이상이면 방향을 명시하고 검토 표본의 행 또는 열을 바꾸는 조작을 제공한다.
     pub(in crate::result_view::import) fn channel_controls(
-        &self, focus: &[FocusTarget; 2], cx: &mut Context<Workspace>,
+        &self, focus: &[FocusTarget; 2], visit: Visit, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let count = self.port_count();
@@ -56,7 +55,7 @@ impl Draft
         let mut buttons = div().flex().flex_wrap().gap_2();
         for (axis, id, label) in [(0, "import-channel-output", "다음 출력 포트"), (1, "import-channel-input", "다음 입력 포트")]
         {
-            buttons = buttons.child(focus[axis].track(command(control(id, label, 48), cx, move |view, _|
+            buttons = buttons.child(focus[axis].track(visit.command(control(id, label, 48), cx, move |view, _|
             {
                 let import = &mut view.import;
                 if view.tab != Tab::Import || import.port_editor.is_some() || import.csv_editor.is_some()

@@ -24,6 +24,7 @@ struct Target
 {
     revision: Uuid,
     command: Option<Uuid>,
+    channel: Option<[usize; 2]>,
     state: ReviewState,
     editing: Option<Editing>,
 }
@@ -37,6 +38,7 @@ impl Target
         {
             revision: project.head(),
             command: import.draft.as_ref().map(|draft| draft.command),
+            channel: import.draft.as_ref().map(|draft| draft.channel),
             state: import.state(project),
             editing: import.port_editor.as_ref().map(|editor| editor.position())
                 .or_else(|| import.csv_editor.as_ref().map(|editor| Editing::Columns(editor.generation))),
@@ -151,6 +153,7 @@ mod tests
         {
             revision: Uuid::new_v4(),
             command: Some(Uuid::new_v4()),
+            channel: Some([0, 0]),
             state: ReviewState::Editing,
             editing: port(0, None, false, false),
         };
@@ -178,6 +181,7 @@ mod tests
         {
             revision: Uuid::new_v4(),
             command: Some(Uuid::new_v4()),
+            channel: Some([0, 0]),
             state: ReviewState::Editing,
             editing: port(0, None, false, false),
         };
@@ -203,6 +207,33 @@ mod tests
         }
     }
 
+    /// @brief S21에서 S12를 거쳐 같은 방향으로 돌아와도 이전 포트 단추는 다시 쓰지 않는다.
+    #[test]
+    fn channel_selection_expires_prior_port_buttons_in_both_directions()
+    {
+        let mut target = Target
+        {
+            revision: Uuid::new_v4(),
+            command: Some(Uuid::new_v4()),
+            channel: Some([1, 0]),
+            state: ReviewState::Ready,
+            editing: None,
+        };
+        let mut visit = Visit::default();
+        visit.update(target, false);
+        let first = visit;
+        visit.update(target, true);
+        assert_eq!(first.id(), visit.id());
+        for channel in [[1, 1], [0, 1], [0, 0], [1, 0]]
+        {
+            let previous = visit;
+            target.channel = Some(channel);
+            visit.update(target, true);
+            assert_ne!(previous.id(), visit.id());
+            assert_ne!(first.id(), visit.id());
+        }
+    }
+
     /// @brief 같은 개정에서 다시 검토하거나 취소로 복귀한 뒤에는 이전 등록 명령을 받지 않는다.
     #[test]
     fn expires_previous_review_after_cancel_recheck_or_revision_change()
@@ -211,6 +242,7 @@ mod tests
         {
             revision: Uuid::new_v4(),
             command: Some(Uuid::new_v4()),
+            channel: Some([0, 0]),
             state: ReviewState::Ready,
             editing: None,
         };

@@ -1,6 +1,6 @@
 //! @brief 복소 자료 원문과 CSV 열 대응을 검토하고 저장 개정에 등록한다.
 
-use gpui::{Context, FocusHandle, PathPromptOptions, Window};
+use gpui::{Context, FocusHandle, PathPromptOptions, ScrollHandle, Window};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{Error, NetworkFileFormat, Project, SelectedCsvColumns, SelectedNetworkFile};
@@ -51,6 +51,7 @@ pub(super) struct Draft
 /// @brief 결과 원본 선택과 무관하게 가져오기의 대기·검토·등록 상태를 유지한다.
 pub(super) struct ImportView
 {
+    viewport: ScrollHandle,
     visit: visit::Visit,
     pending: Option<Uuid>,
     draft: Option<Draft>,
@@ -130,10 +131,11 @@ enum Chosen
 impl ImportView
 {
     /// @brief 활성화한 탭의 조작 순서대로 초점을 만들고 숨은 항목은 표시될 때만 연결한다.
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
+            viewport: scroll.clone(),
             visit: visit::Visit::default(),
             pending: None,
             draft: None,

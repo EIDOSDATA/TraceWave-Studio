@@ -112,7 +112,7 @@ impl Draft
                     row.child(status("import-sample-keys", "숫자와 Enter로 이동 · Esc 취소".to_owned()).text_xs())
                 }))
             .when(invalid > 0, |panel| panel.child(status("import-invalid-count", format!("전체 행렬의 유효하지 않은 값 {invalid}개"))))
-            .child(Area::Samples.render(self, &headers, table_rows, Some(cx)))
+            .child(Area::Samples.render(self, &headers, table_rows, Some(import.viewport.bounds().size.height), Some(cx)))
             .child(controls)
     }
 
@@ -194,7 +194,7 @@ impl Draft
         };
         div().flex().flex_col().gap_1()
             .child(status("touchstone-conventions", format!("파 정의 {wave} · 시간 규약 {phasor}")))
-            .child(Area::Ports.render(self, &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, cx))
+            .child(Area::Ports.render(self, &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, None, cx))
     }
 
     /// @brief 사용자가 선택한 열의 순서와 원문 포트 대응을 나란히 읽는다.
