@@ -8,7 +8,7 @@ mod power;
 mod tests;
 
 use power::{StudyPower, history::PowerHistory};
-use super::{Pane, Workspace, control, job_state_label, label, named_control, scroll_focus, section_title};
+use super::{FocusTarget, Pane, Workspace, control, job_state_label, label, named_control, scroll_focus, section_title};
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
 use std::time::Duration;
@@ -25,6 +25,9 @@ pub(super) struct StudyProgress
     power_history: PowerHistory,
     error: Option<String>,
     entry: FocusHandle,
+    review_return: FocusTarget,
+    setup_return: FocusTarget,
+    level_actions: Vec<[FocusTarget; 2]>,
     progress: FocusHandle,
     action: FocusHandle,
     power_focus: FocusHandle,
@@ -40,6 +43,8 @@ impl StudyProgress
     fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let entry = cx.focus_handle().tab_index(33).tab_stop(true);
+        let review_return = FocusTarget::new(34, window, cx);
+        let setup_return = FocusTarget::new(35, window, cx);
         let progress = cx.focus_handle().tab_index(71).tab_stop(true);
         let action = cx.focus_handle().tab_index(72).tab_stop(true);
         let power_focus = cx.focus_handle().tab_index(89).tab_stop(true);
@@ -52,7 +57,8 @@ impl StudyProgress
             scroll_focus(&power_focus, &power_anchor, window, cx),
         ];
         Self { selected:None, generation:Uuid::new_v4(), grid:grid::Grid::default(), power:None,
-            power_history:PowerHistory::default(), error:None, entry, progress, action, power_focus,
+            power_history:PowerHistory::default(), error:None, entry, review_return, setup_return,
+            level_actions:Vec::new(), progress, action, power_focus,
             table_anchor, action_anchor, power_anchor, _scroll:scroll }
     }
 
@@ -70,6 +76,19 @@ impl StudyProgress
             self.read_power(project, id, previous.candidate, previous.run, None);
         }
     }
+}
+
+/// @brief 결과가 없는 수준도 원래 순번을 유지해 새 결과를 받았을 때 뒤쪽 단추의 초점이 바뀌지 않는다.
+fn level_order(index: usize) -> [isize; 2]
+{
+    let first = 74 + 2 * index as isize;
+    [first, first + 1]
+}
+
+/// @brief 연구 선택과 명령을 바꾸지 않고 긴 전력 표와 그 아래의 출처를 읽는다.
+fn browse_progress(scroll: &ScrollHandle, key: &str, modified: bool) -> bool
+{
+    !modified && crate::list_navigation::scroll_detail(scroll, key)
 }
 
 /// @brief 봉인된 결과 참조를 확인할 수 있는 후보만 완료에 포함한다.
@@ -116,6 +135,18 @@ fn message(id: &'static str, role: Role, content: String) -> gpui::Stateful<Div>
 
 impl Workspace
 {
+    /// @brief 진행 본문에서 처리한 이동 키만 소비한다. 입력 검토 중에는 기존 키 동작을 유지한다.
+    pub(super) fn study_progress_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        let key = &event.keystroke;
+        if self.pane == Pane::StudyProgress && !self.has_input_review()
+            && browse_progress(&self.scroll, &key.key, key.modifiers.modified())
+        {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
     /// @brief 현재 프로젝트에서 봉인한 연구를 열고 사용자가 선택한 상태를 조회한다.
     pub(super) fn open_study_progress(&mut self, requested: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>)
     {

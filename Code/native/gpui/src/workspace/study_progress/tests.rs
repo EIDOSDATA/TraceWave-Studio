@@ -1,8 +1,44 @@
 //! @brief 연구 진행률과 동일 사례의 전력 수지 선택 복원을 검증한다.
 
-use super::{StudyPower, completed_cases};
+use super::{StudyPower, browse_progress, completed_cases, level_order};
+use gpui::{ScrollHandle, point, px};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+/// @brief 중간 수준의 봉인 여부와 무관하게 전력 수지와 원본 결과를 수준 순으로 탐색한다.
+#[test]
+fn level_actions_keep_distinct_tab_stops()
+{
+    assert_eq!(level_order(0), [74, 75]);
+    assert_eq!(level_order(2), [78, 79]);
+    let order: Vec<_> = (0..6).flat_map(level_order).collect();
+    assert_eq!(order, (74..86).collect::<Vec<_>>());
+}
+
+/// @brief 출처를 읽는 키는 명령 실행과 선택 이동을 가로채지 않고 본문 세로 위치만 바꾼다.
+#[test]
+fn progress_browsing_keeps_commands_and_modified_keys()
+{
+    let scroll = ScrollHandle::new();
+    let at = point(px(-12.), px(-75.));
+    scroll.set_offset(at);
+    for key in ["tab", "enter", "space", "left", "right", "escape"]
+    {
+        assert!(!browse_progress(&scroll, key, false));
+    }
+    for key in ["home", "end", "pageup", "pagedown"]
+    {
+        assert!(!browse_progress(&scroll, key, true));
+        assert_eq!(scroll.offset(), at);
+        assert!(browse_progress(&scroll, key, false));
+        assert_eq!(scroll.offset().x, at.x);
+        if key == "home"
+        {
+            assert_eq!(scroll.offset().y, px(0.));
+        }
+        scroll.set_offset(at);
+    }
+}
 
 /// @brief 서로 다른 연구와 계산을 구분할 수 있는 봉인 결과의 초기 선택을 만든다.
 fn selection() -> StudyPower

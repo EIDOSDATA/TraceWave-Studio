@@ -1,8 +1,8 @@
 //! @brief 연구 진행과 전력 수지 작업면을 개정 및 작업 이력 속성과 나란히 배치한다.
 
-use super::{StudyProgress, Workspace, completed_cases, control, entries, identity, label, message, named_control, section_title, state, text};
+use super::{FocusTarget, StudyProgress, Workspace, completed_cases, control, entries, identity, label, level_order, message, named_control, section_title, state, text};
 use super::adaptive::ProgressRange;
-use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, relative, rgb};
+use gpui::{Context, Div, FontWeight, Role, Window, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
@@ -10,7 +10,8 @@ use uuid::Uuid;
 impl StudyProgress
 {
     /// @brief 저장 연구 선택을 한 줄에 배치하고 속성은 공통 작업대가 배치하도록 분리한다.
-    pub(in crate::workspace) fn render(&self, project: &Project, has_setup: bool, cx: &mut Context<Workspace>) -> (Div, Div)
+    pub(in crate::workspace) fn render(&mut self, project: &Project, has_setup: bool,
+        window: &mut Window, cx: &mut Context<Workspace>) -> (Div, Div)
     {
         let study_list = project.study_list();
         let studies = entries(&study_list["studies"]);
@@ -18,10 +19,10 @@ impl StudyProgress
             .child(div().id("study-progress-heading").accessibility_id("study-progress-heading").role(Role::Group)
                 .aria_label("연구 진행과 전력 수지").track_focus(&self.entry).child(section_title("연구 진행과 전력 수지")))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("study-progress-return", "실행 전 검토로 돌아가기", 34)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_review(window, cx))))
-                .when(has_setup, |pane| pane.child(control("study-progress-setup", "연구 설정으로 돌아가기", 35)
-                    .on_click(cx.listener(|view, _, window, cx| view.return_to_grid_study(window, cx))))))
+                .child(self.review_return.track(control("study-progress-return", "실행 전 검토로 돌아가기", 34)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_review(window, cx)))))
+                .when(has_setup, |pane| pane.child(self.setup_return.track(control("study-progress-setup", "연구 설정으로 돌아가기", 35)
+                    .on_click(cx.listener(|view, _, window, cx| view.return_to_grid_study(window, cx)))))))
             .when_some(self.error.clone(), |pane, error| pane.child(message("study-progress-error", Role::Alert, error)));
         let inspector = div().min_w_0().flex().flex_col().gap_2().p_3()
             .child(section_title("격자 연구").text_sm().font_weight(FontWeight::SEMIBOLD))
@@ -58,6 +59,12 @@ impl StudyProgress
             Ok(report) =>
             {
                 let cases = entries(&report["cases"]);
+                // 전계 반복을 진행하며 새 수준이 추가돼도 기존 수준의 초점은 그대로 둔다.
+                while self.level_actions.len() < cases.len()
+                {
+                    let order = level_order(self.level_actions.len());
+                    self.level_actions.push(order.map(|slot| FocusTarget::new(slot, window, cx)));
+                }
                 let power = self.power.as_ref().filter(|power| power.matches(&report));
                 let pane = pane.child(self.grid_table(&report))
                     .when_some(self.grid.caption(&report), |pane, caption| pane.child(caption))
@@ -113,28 +120,32 @@ impl StudyProgress
             .child(div().flex().flex_wrap().gap_2().children(cases.iter().enumerate().filter_map(|(index, case)|
             {
                 let run = identity(&case["result_id"])?;
+                let [power_focus, result_focus] = &self.level_actions[index];
+                let [power_order, result_order] = level_order(index);
                 let selected = self.power.as_ref().is_some_and(|power| power.candidate == index && power.run == run);
                 let button = super::power::choice(format!("study-progress-power-{index}"),
-                    format!("수준 {} 전력 수지", index + 1), 74 + 2 * index as isize, selected);
+                    format!("수준 {} 전력 수지", index + 1), power_order, selected);
+                let power = Workspace::study_button(button, cx, move |view, window, cx|
+                {
+                    if view.showing_study(id, generation)
+                    {
+                        view.open_study_power(id, index, run, None, window, cx);
+                    }
+                });
+                let button = named_control(format!("study-progress-result-{index}"),
+                    format!("수준 {} 원본 결과 열기", index + 1), result_order);
+                let result = Workspace::study_button(button, cx, move |view, window, cx|
+                {
+                    if view.showing_study(id, generation) && view.project.desktop_study_progress(id).is_ok_and(|current|
+                    {
+                        identity(&current["cases"][index]["result_id"]) == Some(run)
+                    })
+                    {
+                        view.open_job_result(run, window, cx);
+                    }
+                });
                 Some(div().flex().flex_wrap().gap_1()
-                    .child(Workspace::study_button(button, cx, move |view, window, cx|
-                    {
-                        if view.showing_study(id, generation)
-                        {
-                            view.open_study_power(id, index, run, None, window, cx);
-                        }
-                    }))
-                    .child(Workspace::study_button(named_control(format!("study-progress-result-{index}"),
-                        format!("수준 {} 원본 결과 열기", index + 1), 75 + 2 * index as isize), cx, move |view, window, cx|
-                    {
-                        if view.showing_study(id, generation) && view.project.desktop_study_progress(id).is_ok_and(|current|
-                        {
-                            identity(&current["cases"][index]["result_id"]) == Some(run)
-                        })
-                        {
-                            view.open_job_result(run, window, cx);
-                        }
-                    })))
+                    .child(power_focus.track(power)).child(result_focus.track(result)))
             })))
     }
 }

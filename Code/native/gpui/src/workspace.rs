@@ -1067,9 +1067,10 @@ impl Render for Workspace
             let band = self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.");
             return self.studio_shell(view.child(band.render(history.as_ref(), viewport.width, cx)), cx);
         }
-        if let Some(study) = self.study_progress.as_ref().filter(|_| self.pane == Pane::StudyProgress)
+        if let Some(study) = self.study_progress.as_mut().filter(|_| self.pane == Pane::StudyProgress)
         {
-            let (body, inspector) = study.render(&self.project, self.grid_study.is_some(), cx);
+            let (body, inspector) = study.render(&self.project, self.grid_study.is_some(), window, cx);
+            let view = view.on_key_down(cx.listener(Self::study_progress_key));
             let contents = self.review_layout(view.child(body), inspector, compact, viewport.width < px(890.), cx);
             return self.studio_shell(contents, cx);
         }
