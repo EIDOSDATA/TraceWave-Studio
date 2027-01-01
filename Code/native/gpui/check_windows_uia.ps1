@@ -7,6 +7,8 @@
     @param ProjectPath 선택적으로 표시할 독립 Rust 시험 프로젝트 경로.
 .PARAMETER KoreanKeyboard
     @param KoreanKeyboard 한국어 Microsoft IME가 선택된 세션에서 합성 키를 전송한다.
+.PARAMETER Hanja
+    @param Hanja 두벌식 검사에 한자 키와 첫 후보 선택을 추가한다. 물리 키와 후보 위치는 별도 실기다.
 .PARAMETER PhysicalSettings
     @param PhysicalSettings 설치 시나리오가 있는 독립 사본에서 물리 설정 이동과 입력 보호를 확인한다.
 .PARAMETER SolverReview
@@ -27,10 +29,15 @@ param(
     [switch] $SolverReview,
     [Guid] $SolverTargetId = [Guid]::Empty,
     [Guid] $SolverResultId = [Guid]::Empty,
-    [switch] $GridStudy
+    [switch] $GridStudy,
+    [switch] $Hanja
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Hanja)
+{
+    $KoreanKeyboard = $true
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $search = [System.Windows.Automation.TreeScope]
 $element = [System.Windows.Automation.AutomationElement]
@@ -131,24 +138,116 @@ function Assert-Foreground
     }
 }
 
-function Test-KoreanInput($Control)
+# @brief 같은 프로세스의 본창 메모가 전역 초점과 앱 내부 초점을 모두 되찾았는지 확인한다.
+function Wait-MainNoteFocus($Control)
+{
+    Wait-ForUi {
+        $focused = $element::FocusedElement.Current
+        $focused.ProcessId -eq $process.Id -and $focused.AutomationId -ceq 'main-note' -and
+            $Control.Current.HasKeyboardFocus
+    } '검수 본창 메모의 전역 초점 복귀' | Out-Null
+}
+
+# @brief 후보를 기다리는 동안 검수 창이나 입력 대상이 바뀌면 전송하지 않는다.
+function Assert-NoteFocus($Control, $Window)
+{
+    Assert-Foreground
+    if (!$Control.Current.HasKeyboardFocus -or $Control.Current.ProcessId -ne $process.Id -or
+        [IntPtr] $Window.Current.NativeWindowHandle -ne [TraceWaveKeyboardProbe]::GetForegroundWindow())
+    {
+        throw '검수 메모 또는 전경 창이 변경됐습니다.'
+    }
+}
+
+# @brief 🙂와 나를 뒤에서 앞으로 선택한다. 선택 범위는 UTF-16 기준 1부터 4까지다.
+function Select-ReverseNoteRange($Control)
+{
+    Set-Value $Control '앞🙂나뒤'
+    Send-Keys '{END}{LEFT}+{LEFT 2}'
+}
+
+# @brief 첫 빈 알림과 Backspace 취소 뒤의 빈 알림을 시험 창에만 따로 보낸다.
+function Test-EmptyComposition($Control, $Window, [switch] $AfterCancel)
+{
+    Select-ReverseNoteRange $Control
+    if ($AfterCancel)
+    {
+        Send-Keys 'g'
+        Wait-ForUi { (Read-Value $Control) -ceq '앞ㅎ뒤' } '역방향 선택에서 조합 시작' | Out-Null
+        Send-Keys '{BACKSPACE}'
+        Wait-ForUi { (Read-Value $Control) -ceq '앞🙂나뒤' } '조합 전 원문 복원' | Out-Null
+    }
+    Assert-NoteFocus $Control $Window
+    $handle = [IntPtr] $Window.Current.NativeWindowHandle
+    if (![TraceWaveKeyboardProbe]::NotifyEmptyComposition($handle))
+    {
+        throw '검수 메모에 빈 조합 알림을 전달하지 못했습니다.'
+    }
+    Send-Keys '+{RIGHT}'
+    Send-Keys '1'
+    Wait-ForUi { (Read-Value $Control) -ceq '앞🙂1뒤' } '빈 조합 이후 원문과 선택 방향' | Out-Null
+}
+
+# @brief 첫 후보는 사전과 사용 이력에 따라 달라질 수 있어 변환된 한 글자와 삽입 위치를 확인한다.
+function Test-HanjaCandidate($Control, $Window)
 {
     Set-Value $Control ''
-    Send-Keys 'gksrmf'
-    if ((Read-Value $Control) -ceq 'gksrmf')
+    Send-Keys 'gks'
+    Wait-ForUi { (Read-Value $Control) -ceq '한' } '변환할 음절' | Out-Null
+    Assert-NoteFocus $Control $Window
+    [TraceWaveKeyboardProbe]::RequestHanja()
+    Start-Sleep -Milliseconds 850
+    Assert-NoteFocus $Control $Window
+    Send-Keys '1'
+    $converted = Wait-ForUi {
+        $value = Read-Value $Control
+        if ($value -cmatch '^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]$')
+        {
+            return $value
+        }
+    } '첫 한자 후보 한 글자'
+    Assert-NoteFocus $Control $Window
+    Send-Keys '2'
+    Wait-ForUi { (Read-Value $Control) -ceq ($converted + '2') } '한자 확정 뒤 삽입 위치' | Out-Null
+    Write-Host "$($Control.Current.AutomationId) · 합성 한자 키 · 한 → $converted"
+}
+
+function Test-KoreanInput($Control, $Window, [string] $Keys, [string] $Word)
+{
+    Set-Value $Control ''
+    Send-Keys $Keys
+    if ((Read-Value $Control) -ceq $Keys)
     {
         Set-Value $Control ''
         Assert-Foreground
         [TraceWaveKeyboardProbe]::ToggleHangul()
         Start-Sleep -Milliseconds 200
-        Send-Keys 'gksrmf'
+        Send-Keys $Keys
     }
-    Wait-ForUi { (Read-Value $Control) -ceq '한글' } '두벌식 조합' | Out-Null
+    Wait-ForUi { (Read-Value $Control) -ceq $Word } '두벌식 조합' | Out-Null
     Send-Keys '{ENTER}'
     Send-Keys 'r'
-    Wait-ForUi { (Read-Value $Control) -ceq '한글ㄱ' } '조합 확정 후 다음 낱자 입력' | Out-Null
+    Wait-ForUi { (Read-Value $Control) -ceq ($Word + 'ㄱ') } '조합 확정 후 다음 낱자 입력' | Out-Null
     Send-Keys '{BACKSPACE}'
-    Wait-ForUi { (Read-Value $Control) -ceq '한글' } 'Backspace 조합 취소' | Out-Null
+    Wait-ForUi { (Read-Value $Control) -ceq $Word } 'Backspace 조합 취소' | Out-Null
+    Test-EmptyComposition $Control $Window
+    Test-EmptyComposition $Control $Window -AfterCancel
+    Select-ReverseNoteRange $Control
+    Send-Keys '{DELETE}'
+    Wait-ForUi { (Read-Value $Control) -ceq '앞뒤' } '선택 구간 삭제' | Out-Null
+    Select-ReverseNoteRange $Control
+    Send-Keys 'gks'
+    Send-Keys '{ENTER}'
+    Send-Keys '1'
+    Wait-ForUi { (Read-Value $Control) -ceq '앞한1뒤' } '선택 대체 후 삽입 위치' | Out-Null
+    if ($Hanja)
+    {
+        Test-HanjaCandidate $Control $Window
+    }
+    Set-Value $Control ''
+    Send-Keys $Keys
+    Send-Keys '{ENTER}'
+    Wait-ForUi { (Read-Value $Control) -ceq $Word } '창별 확정 메모' | Out-Null
 }
 
 function Test-KoreanKeyboard($MainNote, [string] $NoteTitle)
@@ -198,6 +297,24 @@ public static class TraceWaveKeyboardProbe
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>@brief 조합 문자열이 없는 WM_IME_COMPOSITION을 재현한다.</summary>
+    public static bool NotifyEmptyComposition(IntPtr hwnd)
+    {
+        return PostMessage(hwnd, 0x010f, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>@brief 선택된 Microsoft IME에 한자 키 누름과 해제를 보낸다.</summary>
+    public static void RequestHanja()
+    {
+        const byte hanja = 0x19;
+        const byte keyUp = 2;
+        keybd_event(hanja, 0x71, 0, UIntPtr.Zero);
+        keybd_event(hanja, 0x71, keyUp, UIntPtr.Zero);
+    }
+
     /// <summary>@brief 활성 시험 창에 한글/영문 전환 키를 보낸다.</summary>
     public static void ToggleHangul()
     {
@@ -216,20 +333,21 @@ public static class TraceWaveKeyboardProbe
     Send-Keys '+{TAB}'
     Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } 'Shift+Tab' | Out-Null
 
-    Test-KoreanInput $MainNote
+    Test-KoreanInput $MainNote $main 'gksrmf' '한글'
     Send-Keys '{TAB}{ENTER}'
     Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'detached-note' } 'Enter로 분리 창 열기' | Out-Null
     $window = Wait-ForStudioWindow $NoteTitle $process.Id 'detached-note'
     $control = Get-Control $window 'detached-note' '분리 창 메모' $patterns::Edit
-    Test-KoreanInput $control
+    Test-KoreanInput $control $window 'dlqfur' '입력'
+    if ((Read-Value $MainNote) -cne '한글')
+    {
+        throw '분리 창 편집 중 본창 메모가 바뀌었습니다.'
+    }
     Send-Keys '%{F4}'
     Wait-ForUi { -not (Get-Window $NoteTitle $process.Id) } 'Alt+F4 분리 창 닫기' | Out-Null
     try
     {
-        Wait-ForUi {
-            $focused = $element::FocusedElement.Current
-            $focused.ProcessId -eq $process.Id -and $focused.AutomationId -ceq 'main-note'
-        } 'Alt+F4 후 같은 프로세스의 본창 메모 초점' | Out-Null
+        Wait-MainNoteFocus $MainNote
     }
     catch
     {
@@ -291,7 +409,7 @@ try
     Set-Value $note '분리 한자 韓'
     Invoke-Button $close
     Wait-ForUi { -not (Get-Window $noteTitle $process.Id) } '분리 창 닫기' | Out-Null
-    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } '본창 초점 복귀' | Out-Null
+    Wait-MainNoteFocus $mainNote
     if ((Read-Value $mainNote) -cne '본창 한글🙂')
     {
         throw '분리 창을 연 뒤 본창 값이 변경됐습니다.'
@@ -313,6 +431,16 @@ try
     if ($KoreanKeyboard)
     {
         Test-KoreanKeyboard $mainNote $noteTitle
+        Invoke-Button $open
+        $again = Wait-ForStudioWindow $noteTitle $process.Id 'detached-note'
+        $saved = Get-Control $again 'detached-note' '분리 창 메모' $patterns::Edit
+        if ((Read-Value $saved) -cne '입력' -or (Read-Value $mainNote) -cne '한글')
+        {
+            throw '분리 메모 재열기 후 창별 확정값이 다릅니다.'
+        }
+        Invoke-Button (Get-Control $again 'close-note' '분리 메모 닫기' $patterns::Button)
+        Wait-ForUi { -not (Get-Window $noteTitle $process.Id) } '분리 메모 재종료' | Out-Null
+        Wait-MainNoteFocus $mainNote
         $keyboard = '합성 키 및 Microsoft 두벌식 조합·확정·취소 통과'
     }
     if ($PhysicalSettings)

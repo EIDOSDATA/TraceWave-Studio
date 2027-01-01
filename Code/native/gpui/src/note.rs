@@ -73,6 +73,11 @@ impl Text
     /// @brief UTF-16 범위를 문서 위치로 해석하고 조합 내부 선택을 삽입점에 맞춘다.
     fn replace(&mut self, range: Option<Range<usize>>, input: &str, composing: bool, selected: Option<Range<usize>>)
     {
+        // @brief 조합 전이나 취소 직후에 다시 온 빈 IME 알림에는 지울 대상이 없다.
+        if input.is_empty() && range.is_none() && self.composition.is_none()
+        {
+            return;
+        }
         let cancel_allowed = composing || range.is_none();
         let range = range.map(|range| self.to_bytes(range))
             .or_else(|| self.marked_range())
@@ -241,7 +246,9 @@ impl Note
         self.focus.focus(window, cx);
         if self.text.composition.is_none()
         {
+            // @brief 다음 그리기 전에 글이 바뀌면 이전 줄의 바이트 위치를 쓰지 않는다.
             if let Some((line, origin)) = &self.layout
+                && line.text.as_ref() == self.text.content
             {
                 let offset = line.closest_index_for_x(event.position.x - origin.x);
                 self.text.caret = offset;
@@ -253,6 +260,13 @@ impl Note
             }
         }
         cx.notify();
+    }
+
+    /// @brief 키보드 편집은 빈 조합 알림과 구분하도록 선택한 UTF-16 범위를 명시한다.
+    fn replace_selection(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let range = self.text.to_utf16(self.text.selection());
+        self.replace_text_in_range(Some(range), value, window, cx);
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
@@ -286,7 +300,7 @@ impl Note
                         cx.write_to_clipboard(ClipboardItem::new_string(self.text.content[selection].to_owned()));
                         if key == "x"
                         {
-                            self.replace_text_in_range(None, "", window, cx);
+                            self.replace_selection("", window, cx);
                         }
                     }
                 }
@@ -294,7 +308,7 @@ impl Note
                 {
                     if let Some(text) = cx.read_from_clipboard().and_then(|clipboard| clipboard.text())
                     {
-                        self.replace_text_in_range(None, &text, window, cx);
+                        self.replace_selection(&text, window, cx);
                     }
                 }
                 _ => return,
@@ -310,7 +324,7 @@ impl Note
                     {
                         self.text.anchor = self.text.boundary(key == "delete");
                     }
-                    self.replace_text_in_range(None, "", window, cx);
+                    self.replace_selection("", window, cx);
                 }
                 "left" | "right" | "home" | "end" =>
                 {
@@ -560,6 +574,43 @@ impl Element for NoteElement
 mod tests
 {
     use super::Text;
+
+    /// @brief 조합 전과 취소 직후의 빈 Windows 입력은 선택을 다시 지우지 않아야 한다.
+    #[test]
+    fn empty_input_before_or_after_composition_preserves_reverse_selection()
+    {
+        for marked in [true, false]
+        {
+            let mut text = Text::default();
+            text.replace(None, "앞🙂나뒤", false, None);
+            let range = text.to_bytes(1..4);
+            text.anchor = range.end;
+            text.caret = range.start;
+            text.replace(None, "", marked, None);
+            assert_eq!(text.content, "앞🙂나뒤");
+            assert_eq!((text.anchor, text.caret), (range.end, range.start));
+            text.replace(None, "ㅎ", true, Some(1..1));
+            text.replace(None, "", !marked, None);
+            text.replace(None, "", marked, None);
+            assert_eq!(text.content, "앞🙂나뒤");
+            assert_eq!((text.anchor, text.caret), (range.end, range.start));
+            assert!(text.composition.is_none());
+        }
+    }
+
+    /// @brief 조합이 없을 때도 명시적인 UTF-16 범위의 삭제와 전체 비우기는 동작한다.
+    #[test]
+    fn explicit_empty_replacement_deletes_only_the_requested_range()
+    {
+        let mut text = Text::default();
+        text.replace(None, "앞🙂나뒤", false, None);
+        text.replace(Some(1..4), "", false, None);
+        assert_eq!(text.content, "앞뒤");
+        assert_eq!(text.to_utf16(text.selection()), 1..1);
+        text.replace(Some(0..2), "", false, None);
+        assert!(text.content.is_empty());
+        assert_eq!(text.selection(), 0..0);
+    }
 
     #[test]
     fn composition_uses_utf16_and_keeps_surrounding_text()
