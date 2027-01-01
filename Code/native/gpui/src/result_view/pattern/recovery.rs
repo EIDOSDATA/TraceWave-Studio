@@ -38,14 +38,15 @@ impl PatternView
             view.load_radiation(project);
             if let Some(focus) = view.pattern.retry_focus()
             {
+                view.pattern.retry.reveal_after_layout(&view.pattern.viewport);
                 return Some(focus);
             }
             view.pattern.pattern.as_ref().map(|_| view.pattern.tool_focus[0].handle())
         });
-        div().flex().flex_col().items_start().gap_2()
+        self.retry.track_trailing_preview(div().flex().flex_col().items_start().gap_2()
             .child(div().id("radiation-cut-error").accessibility_id("radiation-cut-error")
                 .role(Role::Alert).aria_label(message.clone()).p_2().w_full()
                 .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
-            .child(self.retry.track(retry))
+            .child(retry.track_focus(&self.retry.handle())))
     }
 }

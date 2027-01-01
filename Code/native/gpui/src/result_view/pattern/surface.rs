@@ -6,12 +6,12 @@ mod mesh;
 #[cfg(test)]
 mod tests;
 
-use super::{FLOOR_DB, status};
+use super::{FLOOR_DB, PatternView, status};
 use crate::result_view::workbench::command;
 use crate::workspace::{FocusTarget, Workspace, control};
 use camera::{Camera, Motion};
-use gpui::{ClickEvent, Context, Div, FocusHandle, KeyDownEvent, Role, ScrollEvent, Stateful, Window,
-    canvas, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FocusHandle, KeyDownEvent, Pixels, Role, ScrollEvent, Size, Stateful, Window,
+    canvas, div, prelude::*, px, relative, rems, rgb};
 use mesh::Mesh;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -63,16 +63,28 @@ impl SurfaceView
     {
         self.camera = Camera::default();
     }
+}
 
-    /// @brief 실제 기록과 연결한 화면에만 조작 도구와 범례를 표시한다.
-    pub(super) fn render(
-        &self, pattern: Rc<RadiationPattern>, marker: [usize; 2], decibels: bool,
-        name: &str, focus: &FocusHandle, request: Uuid, cx: &mut Context<Workspace>,
-    ) -> Div
+/// @brief 짧은 화면에서 시점과 색 범례는 망 옆에 두며, 세로 배치에서는 그 높이를 먼저 확보한다.
+fn surface_layout(viewport: Size<Pixels>) -> (Pixels, bool)
+{
+    let beside = viewport.height < px(570.) && viewport.width >= px(600.);
+    let reserve = if beside { px(16.) } else { px(220.) };
+    ((viewport.height - reserve).clamp(px(140.), px(350.)), beside)
+}
+
+impl PatternView
+{
+    /// @brief 도구 단추에서 차트로 이동하면 격자와 현재 시점, 선택 반경과 절대 이득을 함께 드러낸다.
+    pub(super) fn surface_figure(
+        &self, pattern: Rc<RadiationPattern>, marker: [usize; 2], name: &str, cx: &mut Context<Workspace>,
+    ) -> Stateful<Div>
     {
+        let camera = self.surface.camera;
+        let decibels = self.decibels;
         let floor = decibels.then_some(FLOOR_DB);
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_1();
-        let Some(mesh) = Mesh::new(&pattern, marker, floor, self.camera) else
+        let panel = div().id("radiation-surface-view").w_full().min_w_0().flex().flex_col().gap_1();
+        let Some(mesh) = Mesh::new(&pattern, marker, floor, camera) else
         {
             return panel.child(status("radiation-surface-unavailable", "선택한 격자에 표시할 방사 표본이 없습니다.".to_owned()));
         };
@@ -81,17 +93,33 @@ impl SurfaceView
         let absolute = legend::absolute_reading(name, pattern.peak_dbi, pattern.sample(theta, phi));
         let direction = format!("{name} · θ {}° · φ {}°", pattern.theta_deg[theta], pattern.phi_deg[phi]);
         let caption = format!("3D 방사 격자 · θ {}개 · φ {}개 · 선택 θ {}°, φ {}° · {scale} · 배율 {}%",
-            pattern.theta_deg.len(), pattern.phi_deg.len(), pattern.theta_deg[theta], pattern.phi_deg[phi], self.camera.percent);
+            pattern.theta_deg.len(), pattern.phi_deg.len(), pattern.theta_deg[theta], pattern.phi_deg[phi], camera.percent);
         let record = mesh.record;
-        let camera = self.camera;
-        panel.child(self.controls(request, cx))
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(status("radiation-surface-direction", direction).text_color(rgb(0x1157b3)))
-                .child(status("radiation-surface-camera", format!("정투영 · 회전 {}° · 고도 {}°", camera.yaw, camera.pitch)))
-                .child(status("radiation-surface-zoom", format!("배율 {}%", camera.percent)))
-                .child(status("radiation-surface-edges", format!("격자 선분 {}개", pattern.surface_edges().count()))))
-            .child(chart(pattern, Rc::new(mesh), caption, focus, request, cx))
-            .child(legend::render(record, decibels, name, absolute))
+        let (height, beside) = surface_layout(self.viewport.bounds().size);
+        let direction = status("radiation-surface-direction", direction).text_color(rgb(0x1157b3));
+        let edges = status("radiation-surface-edges", format!("격자 선분 {}개", pattern.surface_edges().count()));
+        let angles = status("radiation-surface-camera", format!("정투영 · 회전 {}° · 고도 {}°", camera.yaw, camera.pitch));
+        let zoom = status("radiation-surface-zoom", format!("배율 {}%", camera.percent));
+        let legend = legend::render(record, decibels, name, absolute);
+        let plot = chart(pattern, Rc::new(mesh), caption, &self.chart_focus, self.request, cx).h(height).flex_none();
+        let area = div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
+            .min_w_0().w_full().flex();
+        let row = || div().min_w_0().flex().flex_wrap().items_center().gap_x_2().gap_y_1();
+        let figure = if beside
+        {
+            let readings = div().min_w_0().flex_1().flex().flex_col().gap_1().line_height(rems(18. / 16.))
+                .child(row().child(direction).child(edges))
+                .child(row().child(angles).child(zoom))
+                .child(legend);
+            area.items_center().gap_2().child(plot.w(relative(0.38))).child(readings)
+        }
+        else
+        {
+            area.flex_col().gap_1().child(row().child(direction).child(angles).child(zoom).child(edges))
+                .child(plot.w_full()).child(legend)
+        };
+        panel.child(self.surface.controls(self.request, cx))
+            .child(figure)
             .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 NF2FF 기록 방향".to_owned()))
             .child(div().id("radiation-surface-help").accessibility_id("radiation-surface-help")
                 .role(Role::Label).aria_value("격자점 선택 · 방향키 회전 · PageUp과 PageDown 또는 Ctrl+휠로 확대·축소 · Home 초기화")
@@ -99,7 +127,10 @@ impl SurfaceView
                 .children(["격자점 선택", "방향키 회전", "PageUp·PageDown 또는 Ctrl+휠 줌", "Home 초기화"]
                     .into_iter().map(|hint| div().child(hint))))
     }
+}
 
+impl SurfaceView
+{
     /// @brief 한 도구 모음 안에서 회전·확대·초기화 순서로 이동한 뒤 차트에 진입한다.
     fn controls(&self, request: Uuid, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
@@ -139,7 +170,7 @@ fn chart(
         })
     };
     div().id(format!("radiation-surface-chart-{request}")).accessibility_id("radiation-surface-chart")
-        .role(Role::Image).aria_label(caption).track_focus(focus).w_full().h(px(350.)).overflow_hidden()
+        .role(Role::Image).aria_label(caption).track_focus(focus).overflow_hidden()
         .bg(rgb(0xf8fafc)).border_1().border_color(rgb(0xd5deea))
         .focus(|style| style.border_color(rgb(0x1464ce)))
         .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, _, cx|

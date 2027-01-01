@@ -111,14 +111,33 @@ impl Mesh
     /// @brief 확대하거나 회전해도 좌표축 문자가 차트 밖으로 벗어나지 않도록 모서리에 고정한다.
     fn paint_axes(&self, window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>)
     {
-        let origin = point(bounds.left() + px(46.), bounds.bottom() - px(46.));
+        let (inset, length, label_offset) = axis_layout(bounds);
+        let origin = point(bounds.left() + px(inset), bounds.bottom() - px(inset));
         for (axis, tint, label) in [([1., 0., 0.], 0xab3026, "X"), ([0., 1., 0.], 0x197c45, "Y"), ([0., 0., 1.], 0x165cca, "Z")]
         {
             let [x, y, _] = self.projection.direction(axis);
             let delta = point(px(x as f32), px(y as f32));
-            stroke(window, [origin, origin + delta * 27.].into_iter(), px(2.), rgb(tint).into());
-            paint_tick(window, cx, origin + delta * 36., label.to_owned());
+            let line = [origin, origin + delta * length];
+            let center = origin + delta * label_offset;
+            // 확대 시 망과 교차한 좌표 선과 글자가 같은 색으로 섞이지 않게 가장자리를 밝힌다.
+            stroke(window, line.into_iter(), px(4.), rgb(0xf8fafc).into());
+            stroke(window, line.into_iter(), px(2.), rgb(tint).into());
+            window.paint_quad(fill(Bounds::new(center - point(px(5.), px(6.)), size(px(10.), px(12.))), rgb(0xf8fafc)));
+            paint_tick(window, cx, center, label.to_owned());
         }
+    }
+}
+
+/// @brief 작은 그림에서는 좌표축만 줄이고 시점, 글자 크기와 표본 선택 좌표를 유지한다.
+pub(super) fn axis_layout(bounds: Bounds<Pixels>) -> (f32, f32, f32)
+{
+    if bounds.size.width.min(bounds.size.height) < px(320.)
+    {
+        (30., 15., 23.)
+    }
+    else
+    {
+        (46., 27., 36.)
     }
 }
 

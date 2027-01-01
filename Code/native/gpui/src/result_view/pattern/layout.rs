@@ -142,15 +142,15 @@ impl PatternView
         &self, pattern: &Rc<RadiationPattern>, marker: [usize; 2], indices: [Option<usize>; 4], cx: &mut Context<Workspace>,
     ) -> Stateful<Div>
     {
-        let area = div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
-            .min_w_0().w_full().flex().gap_1();
         let name = SERIES[self.observable].1;
         let draw = pattern.clone();
-        let decibels = self.decibels;
         if self.show_surface
         {
-            return area.flex_col().child(self.surface.render(draw, marker, decibels, name, &self.chart_focus, self.request, cx));
+            return self.surface_figure(draw, marker, name, cx);
         }
+        let area = div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
+            .min_w_0().w_full().flex().gap_1();
+        let decibels = self.decibels;
         let [theta, phi] = marker;
         let scale = scale_text(decibels, pattern.peak_dbi);
         let description = format!("방사 극좌표 · {name} · {scale} · 30도 눈금 · 선택 평면 φ {}도 · θ {}도",

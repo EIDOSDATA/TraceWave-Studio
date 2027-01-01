@@ -3,6 +3,47 @@
 use super::{camera::{Camera, Motion}, legend::{reading, ticks}, mesh::{COLORS, color_index, nearest}};
 use tracewave_core::RadiationSurfacePoint;
 
+/// @brief 좁은 그림에서는 축 끝과 레이블이 모서리에 남고 글자의 여백을 확보한다.
+#[test]
+fn compact_axes_keep_labels_in_the_corner()
+{
+    use gpui::{Bounds, point, px, size};
+
+    for (w, h, inset) in [(251., 241., 30.), (252., 312., 30.), (870., 350., 46.)]
+    {
+        let bounds = Bounds::new(point(px(30.), px(40.)), size(px(w), px(h)));
+        let (margin, length, label) = super::mesh::axis_layout(bounds);
+        assert_eq!(margin, inset);
+        assert!(margin - label >= 7.);
+        assert!(label - length >= 8.);
+    }
+}
+
+/// @brief 작은 창 두 배율에서 격자와 시점, 반경·이득의 판독값이 같은 본문에 나란히 들어간다.
+#[test]
+fn places_surface_readings_beside_short_plots()
+{
+    use gpui::{px, size};
+
+    for height in [259., 330.]
+    {
+        let (chart, beside) = super::surface_layout(size(px(692.), px(height)));
+        assert!(beside);
+        assert_eq!(chart, px(height - 16.));
+    }
+}
+
+/// @brief 본문이 좁으면 차트 위아래로 판독값을 내리고 큰 창에서는 격자 높이를 복원한다.
+#[test]
+fn reserves_space_for_stacked_surface_readings()
+{
+    use gpui::{px, size};
+
+    assert_eq!(super::surface_layout(size(px(560.), px(480.))), (px(260.), false));
+    assert_eq!(super::surface_layout(size(px(990.), px(570.))), (px(350.), false));
+    assert_eq!(super::surface_layout(size(px(1132.), px(773.))), (px(350.), false));
+}
+
 /// @brief 승인 검수에서 사용한 회전·고도와 확대율을 키보드 및 보기 초기화로 재현한다.
 #[test]
 fn rotates_and_resets_the_orthographic_camera()
