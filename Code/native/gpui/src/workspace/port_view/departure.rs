@@ -15,6 +15,10 @@ impl PortView
     /// @brief 확인창이 열리면 원래 급전 입력을 유지하고 이전 화면의 조작만 만료한다.
     pub(in crate::workspace) fn renew_port_controls(&mut self)
     {
+        if let Some(draft) = &mut self.draft
+        {
+            draft.renew_controls();
+        }
         if let Some(draft) = &mut self.region_draft
         {
             draft.renew_controls();

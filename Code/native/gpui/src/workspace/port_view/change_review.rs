@@ -53,14 +53,17 @@ impl PendingPort
 
     pub(super) fn render(&self, focus: &FocusTarget, cx: &mut Context<Workspace>) -> Div
     {
+        let heading = div().id("port-review-heading").accessibility_id("port-review-heading").role(Role::Group)
+            .aria_label("급전 변경 검토").track_focus(&focus.handle())
+            .child(section_title("급전 변경 검토").text_sm().font_weight(gpui::FontWeight::SEMIBOLD));
+        let header = div().w_full().min_w_0().flex().flex_wrap().items_center().justify_between().gap_1()
+            .child(heading)
+            .child(control("port-review-close", "검토 닫기", 71)
+                .on_click(cx.listener(|view, _, window, cx| view.close_port_change_review(window, cx))));
+        // 좁은 패널에서도 먼저 대상과 바뀐 값을 읽고, 전체 식별자와 두 개정은 표 아래에서 대조한다.
         let pane = div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(focus.track(div().id("port-review-heading").accessibility_id("port-review-heading").role(Role::Group)
-                .aria_label("급전 변경 검토").child(section_title("급전 변경 검토"))))
-            .child(label("port-review-identity", format!("{} · {}", self.name, self.port)))
-            .child(label("port-review-saved", format!("저장 개정 {}", text(&self.saved))))
-            .child(label("port-review-candidate", format!("미저장 후보 개정 {}", self.revision)))
-            .child(div().flex().child(control("port-review-close", "검토 닫기", 71)
-                .on_click(cx.listener(|view, _, window, cx| view.close_port_change_review(window, cx)))))
+            .child(focus.track_input_section(header))
+            .child(label("port-review-name", self.name.clone()).truncate())
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
                 {
@@ -68,17 +71,20 @@ impl PendingPort
                     cx.stop_propagation();
                 }
             }));
-        match &self.differences
+        let pane = match &self.differences
         {
             Ok(items) if items.is_empty() => pane.child(label("port-review-empty", "표시할 급전 값 변경이 없습니다.".to_owned())),
             Ok(items) => pane.child(table_with_spans("port-review-table", "저장 전 급전 변경", &["수량과 조건", "저장본", "미저장 후보"],
-                &[1, 2, 2], items.iter().map(|(id, (field, saved, applied))|
+                &[1, 1, 1], items.iter().map(|(id, (field, saved, applied))|
                 {
                     (id.clone(), vec![field.clone(), saved.clone(), applied.clone()])
                 }).collect())),
             Err(error) => pane.child(div().id("port-review-error").accessibility_id("port-review-error").role(Role::Alert)
                 .aria_label(error.clone()).child(error.clone())),
-        }
+        };
+        pane.child(label("port-review-identity", format!("{} · {}", self.name, self.port)))
+            .child(label("port-review-saved", format!("저장 개정 {}", text(&self.saved))))
+            .child(label("port-review-candidate", format!("미저장 후보 개정 {}", self.revision)))
     }
 }
 
@@ -153,5 +159,34 @@ impl Workspace
             view.review_focus.focus(window, cx);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::diff;
+    use serde_json::json;
+
+    /// @brief P2의 상한만 바뀌면 첫 변경 행에 원래 수량 번호와 두 개정의 값 및 단위를 그대로 둔다.
+    #[test]
+    fn upper_limit_keeps_its_field_id_and_units_as_the_first_change()
+    {
+        let before = json!({"name":"P2","fields":[
+            {"key":"validity_hz.min.value","value":"1.25"},
+            {"key":"validity_hz.min.unit","value":"GHz"},
+            {"key":"validity_hz.max.value","value":"3.75"},
+            {"key":"validity_hz.max.unit","value":"GHz"}
+        ]});
+        let mut after = before.clone();
+        after["fields"][2]["value"] = json!("3.5");
+        let rows = diff(Some(&before), &after);
+        assert_eq!(rows, vec![("port-review-row-8".to_owned(),
+            ("유효 대역 상한".to_owned(), "3.75 GHz".to_owned(), "3.5 GHz".to_owned()))]);
+        after["fields"][0]["value"] = json!("1.5");
+        let both = diff(Some(&before), &after);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].0, "port-review-row-7");
+        assert_eq!(both[1], rows[0]);
     }
 }

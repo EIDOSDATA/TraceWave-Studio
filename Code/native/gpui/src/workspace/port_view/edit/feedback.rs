@@ -77,6 +77,11 @@ impl Draft
     /// @brief 코어가 거절한 입력 원문만 기록해 다른 조건의 변경에 진단이 지워지지 않게 한다.
     pub(super) fn reject(&mut self, id: Uuid, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
     {
+        if self.id != id
+        {
+            return error.to_string();
+        }
+        self.renew_controls();
         let changed = |i| self.input_at(i).is_some_and(|input| matches!(input.changed(cx), Ok(Some(_))));
         let preferred = changed_bound(changed(1), changed(2));
         let message = self.feedback.reject(id, error, preferred, window, cx);

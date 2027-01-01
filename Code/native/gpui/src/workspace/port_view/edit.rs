@@ -2,12 +2,13 @@
 
 use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, SharedString, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
 use feedback::{Feedback, Form};
 
+mod actions;
 pub(super) mod departure;
 pub(super) mod feedback;
 
@@ -117,6 +118,7 @@ pub(super) struct Draft
     id: Uuid,
     revision: Uuid,
     command: Uuid,
+    generation: Uuid,
     name: String,
     feedback: Feedback,
     rejected: Vec<(usize, String)>,
@@ -143,7 +145,7 @@ impl Draft
             .map(|input| cx.observe(&input.render(), |_, _, cx| cx.notify())).collect();
         Ok(Self
         {
-            id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
+            id, revision, command: Uuid::new_v4(), generation: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
             feedback, quantities, reference_plane, rejected: Vec::new(), _changes: changes,
         })
     }
@@ -177,9 +179,10 @@ impl Draft
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         let error = error.filter(|_| self.current_diagnostic(cx));
-        let committed = self.reference_plane.committed(cx).is_ok()
-            && self.quantities.iter().all(|quantity| quantity.committed(cx));
-        div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+        let apply = control("port-draft-apply", "포트 조건 적용", 96);
+        let cancel = control("port-draft-cancel", "취소", 97);
+        let panel = div().id(format!("port-conditions-{}", self.generation))
+            .w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title("포트 조건 편집"))
             .child(label("port-draft-identity", format!("{} · {}", self.name, self.id)))
             .children(QUANTITIES.iter().zip(&self.quantities).enumerate().map(|(index, ((key, _), quantity))|
@@ -190,17 +193,9 @@ impl Draft
             .child(self.feedback.row(QUANTITIES.len(), div().child(self.reference_plane.render()), error))
             .children(self.feedback.alert(None, error))
             .child(div().flex().flex_wrap().gap_2()
-                .child(self.feedback.apply.track(control("port-draft-apply", "포트 조건 적용", 96)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_draft(window, cx)))))
-                .child(self.feedback.cancel.track(control("port-draft-cancel", "취소", 97)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx))))))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if committed && event.keystroke.key == "escape"
-                {
-                    view.cancel_port_editor(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+                .child(self.feedback.apply.track(self.bind(apply, Workspace::apply_port_draft, cx)))
+                .child(self.feedback.cancel.track(self.bind(cancel, Workspace::cancel_port_editor, cx))));
+        div().min_w_0().w_full().child(self.bind_escape(panel, cx))
     }
 }
 
@@ -214,6 +209,10 @@ impl Workspace
     /// @brief 검사 경로가 가리킨 수량이 있으면 그 입력부터 편집한다.
     pub(super) fn begin_port_draft_at(&mut self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.has_input_review() || self.port_view.as_ref().is_some_and(|view| view.editing())
+        {
+            return;
+        }
         if let Some(view) = &mut self.port_view
         {
             let result = (|| {

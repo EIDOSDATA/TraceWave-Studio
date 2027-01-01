@@ -168,7 +168,7 @@ impl Workspace
             {
                 editor.renew_property_review();
             }
-            else if matches!(draft.owner.editor, Editor::PortExcitation | Editor::PortTerminals | Editor::PortRegion)
+            else if matches!(draft.owner.editor, Editor::PortConditions | Editor::PortExcitation | Editor::PortTerminals | Editor::PortRegion)
                 && let Some(ports) = &mut self.port_view
             {
                 ports.renew_port_controls();
