@@ -29,16 +29,38 @@ impl OrbitView
 
 impl Workspace
 {
-    /// @brief 같은 초점 핸들로 복귀하고 새 폭의 투영을 다시 계산한다.
+    /// @brief 복원된 배치에서 여전히 유효한 몸체와 조작에만 초점을 돌려준다.
     fn switch_cad_focus(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.orbit && view.section.is_none()
-            && let Some(targets) = &view.controls
+            && let Some(targets) = &mut view.controls
         {
             view.pan = None;
             view.buttons.cancel_click();
             view.focused = !view.focused;
-            targets.layout.handle().focus(window, cx);
+            let toggle = targets.layout.handle();
+            if view.focused
+            {
+                targets.origin = window.focused(cx).filter(|origin| origin != &toggle).map(|origin|
+                {
+                    let specific = origin == targets.actions[2].handle() || origin == targets.body[2].handle();
+                    (origin, specific.then_some(view.chosen).flatten())
+                });
+            }
+            self.scroll.set_offset(Default::default());
+            toggle.focus(window, cx);
+            if !view.focused && let Some((origin, chosen)) = targets.origin.take()
+            {
+                cx.on_next_frame(window, move |workspace, window, cx|
+                {
+                    if toggle.is_focused(window) && origin.is_rendered(window)
+                        && workspace.orbit.as_ref().is_some_and(|view| !view.focused && view.section.is_none()
+                            && chosen.is_none_or(|body| view.chosen == Some(body)))
+                    {
+                        origin.focus(window, cx);
+                    }
+                });
+            }
             cx.notify();
         }
     }

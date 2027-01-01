@@ -6,6 +6,32 @@ use gpui::Div;
 
 const LINE: u32 = 0xd5deea;
 
+/// @brief 수동 스크롤은 높이에 반영하지 않고 카메라와 몸체 탐색에 필요한 실제 줄 높이를 남긴다.
+fn available_height(bottom: Pixels, top: Pixels, offset: Pixels, below: Pixels) -> Pixels
+{
+    (bottom - (top - offset) - below - px(6.)).max(px(108.))
+}
+
+/// @brief 도구·갱신 안내의 줄바꿈과 작업 도크 경계를 반영해 다음 투영 높이를 정한다.
+fn fit_canvas(canvas: Div, height: Pixels, requested: Pixels, cx: &Context<Workspace>) -> Div
+{
+    let workspace = cx.weak_entity();
+    canvas.on_children_prepainted(move |rows, window, cx|
+    {
+        let (Some(workspace), [image, _, navigation, ..]) = (workspace.upgrade(), rows.as_slice()) else { return };
+        let view = workspace.read(cx);
+        let Some(targets) = view.orbit.as_ref().and_then(|orbit| orbit.controls.as_ref()) else { return };
+        let bounds = view.scroll.bounds();
+        if bounds.size.height <= px(0.) { return; }
+        let limit = available_height(bounds.bottom(), image.top(), view.scroll.offset().y, navigation.bottom() - image.bottom());
+        let previous = targets.max_height.replace(Some(limit));
+        if previous.is_none_or(|old| (old - limit).abs() > px(0.5)) && (height - requested.min(limit)).abs() > px(0.5)
+        {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    })
+}
+
 impl OrbitView
 {
     /// @brief 같은 실행을 다시 열 때 식별자와 메시가 모두 일치해야 기존 화면을 재사용한다.
@@ -48,8 +74,11 @@ impl OrbitView
         self.controls.get_or_insert_with(|| Controls::new(n, window, cx));
         let targets = self.controls.as_ref().expect("3D 조작 초점이 필요합니다.");
         let viewport = window.viewport_size();
-        let stacked = viewport.width < px(850.);
-        let height = (viewport.height * 0.49).clamp(px(250.), px(590.));
+        let narrow = viewport.width < px(850.);
+        let compact = narrow && self.section.is_none();
+        let stacked = narrow && (!compact || viewport.width < px(600.));
+        let requested = (viewport.height * 0.49).clamp(px(250.), px(590.));
+        let height = if self.section.is_some() { requested } else { targets.max_height.get().map_or(requested, |limit| limit.min(requested)) };
         let visible = self.visible_indices().len();
         let camera = self.camera;
         let fit = if self.fitted && self.chosen.is_some()
@@ -66,9 +95,13 @@ impl OrbitView
             .when(stacked, |view| view.w_full())
             .when(!stacked, |view| view.flex_1())
             .child(self.projection(targets, visible, height, cx))
-            .child(label("cad-camera", caption))
-            .when(self.focused, |panel| panel.child(label("cad-focus-selection", self.selection_text().0)))
-            .child(self.navigation(targets, drawing, visible, cx))
+            .child(div().flex().flex_wrap().gap_x_2().text_size(px(13.)).line_height(px(18.))
+                .child(label("cad-camera", caption).text_size(px(13.)))
+                .when(self.focused || compact, |row| row.child(label(
+                    if self.focused { "cad-focus-selection" } else { "cad-selection-summary" },
+                    self.selection_text().0).text_size(px(13.)).text_color(rgb(0x104c95)))))
+            .child(self.navigation(targets, drawing, visible, cx)
+                .when(compact, |bar| bar.text_size(px(13.)).line_height(px(18.))))
             .when_some(self.source_error.clone().or(error), |panel, message|
             {
                 panel.child(div().id("cad-source-error").accessibility_id("cad-source-error")
@@ -76,12 +109,35 @@ impl OrbitView
                     .text_color(rgb(0x912622)).child(message))
             })
             .child(controls::key_guide());
+        let canvas = if self.section.is_some() { canvas } else { fit_canvas(canvas, height, requested, cx) };
         let layers = self.layer_list(targets, cx)
+            .when(compact, |panel| panel.text_size(px(13.)).line_height(px(18.)).gap_1())
             .when(stacked, |panel| panel.w_full())
             .when(!stacked, |panel| panel.w(px(160.)).flex_none());
         let properties = self.properties(saved, head, visible, targets, cx)
-            .when(stacked, |panel| panel.w_full())
-            .when(!stacked, |panel| panel.w(px(224.)).flex_none());
+            .when(narrow, |panel| panel.w_full())
+            .when(!narrow, |panel| panel.w(px(224.)).flex_none());
+        let mut row = div().w_full().min_w_0().flex().gap_2().when(stacked, |row| row.flex_col());
+        row = if self.focused
+        {
+            row.child(canvas)
+        }
+        else if compact && stacked
+        {
+            row.child(canvas).child(layers)
+        }
+        else
+        {
+            row.child(layers).child(canvas)
+        };
+        if !self.focused
+        {
+            if compact
+            {
+                row = div().w_full().min_w_0().flex().flex_col().gap_2().child(row);
+            }
+            row = row.child(properties);
+        }
         div().w_full().min_w_0().text_sm().text_color(rgb(0x20344c)).flex().flex_col().gap_2()
             .child(self.toolbar(targets, cx))
             .when_some(self.notice.clone(), |panel, (text, failed)|
@@ -91,10 +147,7 @@ impl OrbitView
                     .p_1().bg(rgb(if failed { 0xffeeee } else { 0xeaf3ff })).child(text))
             })
             .when_some(self.section.as_ref(), |panel, section| panel.child(section.render(self.envelope, cx)))
-            .child(div().w_full().min_w_0().flex().gap_2().when(stacked, |row| row.flex_col())
-                .when(!self.focused, |row| row.child(layers))
-                .child(canvas)
-                .when(!self.focused, |row| row.child(properties)))
+            .child(row)
     }
 
     /// @brief 3D 표시 체크 상자는 원본 도체의 해석·출력 조건 및 2D 보기를 수정하지 않는다.
@@ -151,5 +204,22 @@ impl OrbitView
                     workspace.locate_cad_source(source, window, cx);
                 })))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{available_height, px};
+
+    /// @brief 창 아래쪽과 실제 도구 높이만 반영한다. 아래로 내린 뒤에도 투영은 바뀌지 않는다.
+    #[test]
+    fn projection_keeps_room_for_body_controls_while_scrolling()
+    {
+        let height = available_height(px(600.), px(320.), px(0.), px(60.));
+        assert_eq!(height, px(214.));
+        assert_eq!(height, available_height(px(600.), px(180.), px(-140.), px(60.)));
+        assert_eq!(available_height(px(600.), px(370.), px(0.), px(60.)), px(164.));
+        assert_eq!(available_height(px(600.), px(510.), px(0.), px(60.)), px(108.));
     }
 }

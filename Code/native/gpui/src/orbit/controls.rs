@@ -14,6 +14,8 @@ pub(super) struct Controls
     pub(super) body: [FocusTarget; 3],
     pub(super) details: FocusTarget,
     pub(super) layout: FocusTarget,
+    pub(super) origin: Option<(gpui::FocusHandle, Option<usize>)>,
+    pub(super) max_height: std::cell::Cell<Option<Pixels>>,
 }
 
 impl Controls
@@ -28,6 +30,8 @@ impl Controls
             body: std::array::from_fn(|i| FocusTarget::new(76 + i as isize, window, cx)),
             details: FocusTarget::new(79, window, cx),
             layout: FocusTarget::new(31, window, cx),
+            origin: None,
+            max_height: Default::default(),
         }
     }
 }
