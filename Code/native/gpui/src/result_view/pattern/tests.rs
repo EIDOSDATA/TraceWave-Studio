@@ -1,9 +1,38 @@
 //! @brief 실제 기록이 있는 방향과 표시 반경, 주파수 변경 뒤 사용할 각도 선택을 검증한다.
 
 use super::chart::{halves, radius};
-use super::layout::{adjacent_plane, scale_text};
+use super::layout::{adjacent_plane, cut_layout, scale_text};
 use super::markers::sample_text;
 use tracewave_core::RadiationSample;
+
+/// @brief 짧은 본문에 축과 범례를 함께 두고 충분히 큰 창에서는 원래 높이로 복귀한다.
+#[test]
+fn fits_cut_and_guide_in_the_same_viewport()
+{
+    use gpui::{px, size};
+
+    assert_eq!(cut_layout(size(px(692.), px(259.))), (px(243.), true));
+    assert_eq!(cut_layout(size(px(692.), px(320.))), (px(304.), true));
+    assert_eq!(cut_layout(size(px(500.), px(320.))), (px(200.), false));
+    assert_eq!(cut_layout(size(px(900.), px(710.))), (px(350.), false));
+}
+
+/// @brief 작은 창에서도 위아래 가장자리의 선택·반대 평면 표본을 직접 고를 수 있다.
+#[test]
+fn picks_outer_samples_near_both_poles_in_short_viewports()
+{
+    use super::interaction::pick;
+    use gpui::{Bounds, point, px, size};
+
+    let (height, _) = cut_layout(size(px(692.), px(259.)));
+    let area = Bounds::new(point(px(0.), px(0.)), size(px(312.), height - px(2.)));
+    let columns = [Some(0), None, Some(1), None];
+    for (x, y, expected) in [(148., 27., [0, 1]), (164., 214., [1, 0])]
+    {
+        let cursor = point(px(x), px(y));
+        assert_eq!(pick(area, cursor, &[5., 175.], columns, |_, _| Some(0.98894775)), Some(expected));
+    }
+}
 
 /// @brief 95°가 없어도 저장한 275°의 반쪽을 왼쪽 직교 곡선으로 표시한다.
 #[test]

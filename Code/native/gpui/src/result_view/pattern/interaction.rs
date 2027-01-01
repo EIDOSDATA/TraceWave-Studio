@@ -4,7 +4,7 @@ use super::chart::{PolarGrid, paint_chart, radius};
 use crate::result_view::{Tab, radiation::shifted};
 use crate::workspace::Workspace;
 use gpui::{Bounds, ClickEvent, Context, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Role,
-    Stateful, canvas, div, prelude::*, px, rgb};
+    Stateful, canvas, div, prelude::*, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::RadiationPattern;
@@ -79,7 +79,7 @@ pub(super) fn chart(
     let source = pattern.clone();
     let target = focus.clone();
     div().id("radiation-cut-chart").accessibility_id("radiation-cut-chart").role(Role::Image)
-        .aria_label(description).aria_description(GUIDE).track_focus(focus).w_full().h(px(350.))
+        .aria_label(description).aria_description(GUIDE).track_focus(focus)
         .bg(rgb(0xf8fafc)).border_1().border_color(rgb(0xd5deea)).focus(|style| style.border_color(rgb(0x1464ce)))
         .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
         {
