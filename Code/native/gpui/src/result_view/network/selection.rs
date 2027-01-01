@@ -32,7 +32,10 @@ impl NetworkView
             {
                 self.page = response["page"].take();
                 self.marker = marker;
-                self.error = None;
+                if self.error.take().is_some()
+                {
+                    self.chart_focus.reveal_after_layout(&self.viewport);
+                }
                 return;
             }
             Ok(_) => "선택한 원본과 채널 또는 표본이 일치하지 않습니다.".to_owned(),
@@ -40,6 +43,7 @@ impl NetworkView
         };
         self.page = Value::Null;
         self.error = Some((index, message));
+        self.chart_focus.reveal_after_layout(&self.viewport);
     }
 
     /// @brief 선택한 표본과 같은 위치에서 키보드와 단추 이동을 시작한다.
@@ -86,7 +90,8 @@ impl NetworkView
             Some(view.network.chart_focus.handle())
         });
         let text = format!("{}번 표본을 읽지 못했습니다. 원본을 확인한 뒤 다시 읽으십시오. {message}", index + 1);
-        div().flex().flex_col().gap_2().items_start()
-            .child(alert("network-page-error", &text)).child(self.chart_focus.track(retry))
+        let retry = retry.track_focus(&self.chart_focus.handle());
+        self.chart_focus.track_input(div().flex().flex_col().gap_2().items_start()
+            .child(alert("network-page-error", &text)).child(retry))
     }
 }

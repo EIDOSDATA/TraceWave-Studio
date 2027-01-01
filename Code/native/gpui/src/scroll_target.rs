@@ -37,6 +37,17 @@ impl Target
     /// @brief 최초 배치와 초점 진입을 직접 확인하고 사용자가 수동으로 스크롤한 경우 위치를 유지한다.
     pub(super) fn track(&self, scroll: &ScrollHandle, child: impl IntoElement) -> Div
     {
+        self.track_edge(scroll, child, false)
+    }
+
+    /// @brief 긴 표 아래의 입력과 직전 기록을 함께 읽을 때 마지막 줄을 기준으로 맞춘다.
+    pub(super) fn track_from_end(&self, scroll: &ScrollHandle, child: impl IntoElement) -> Div
+    {
+        self.track_edge(scroll, child, true)
+    }
+
+    fn track_edge(&self, scroll: &ScrollHandle, child: impl IntoElement, from_end: bool) -> Div
+    {
         let pending = self.pending.clone();
         let previous = self.previous.clone();
         let focus = self.focus.clone();
@@ -58,7 +69,14 @@ impl Target
             {
                 return;
             }
-            let delta = shift(area.top(), area.bottom(), item.top(), item.bottom());
+            let delta = if from_end
+            {
+                -shift(-area.bottom(), -area.top(), -item.bottom(), -item.top())
+            }
+            else
+            {
+                shift(area.top(), area.bottom(), item.top(), item.bottom())
+            };
             if delta != px(0.)
             {
                 let mut offset = scroll.offset();
@@ -99,5 +117,9 @@ mod tests
         assert_eq!(delta(150., 210.), px(-13.));
         assert_eq!(delta(10., 65.), px(13.));
         assert_eq!(delta(55., 260.), px(-32.));
+        let trailing = |start: f32, end: f32| -shift(px(-200.), px(-20.), px(-end), px(-start));
+        assert_eq!(trailing(55., 260.), px(-63.));
+        assert_eq!(trailing(-80., 120.), px(77.));
+        assert_eq!(trailing(26., 160.), px(0.));
     }
 }

@@ -1,7 +1,7 @@
 //! @brief 고정한 복소 회로망 채널과 기록 주파수의 정확한 마커를 표시한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollHandle, Subscription, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
@@ -12,7 +12,8 @@ use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
 use super::{array, source_conditions, status};
 use crate::note::Note;
-use crate::workspace::{FocusTarget, Workspace, scroll_focus_if, stroke};
+use crate::scroll_target::Target;
+use crate::workspace::{FocusTarget, Workspace, stroke};
 
 mod angular;
 mod markers;
@@ -33,6 +34,12 @@ const MODES: [(&str, &str); 4] = [
     ("위상 °", "phase_deg"), ("군지연 ns", "group_delay_ns"),
 ];
 
+/// @brief 축 단위와 현재 표본 순번도 차트 초점의 노출 범위에 포함한다.
+fn chart_height(viewport: Pixels) -> Pixels
+{
+    (viewport - px(164.)).clamp(px(96.), px(248.))
+}
+
 pub(super) struct NetworkView
 {
     page: Value,
@@ -45,8 +52,9 @@ pub(super) struct NetworkView
     marker: usize,
     chart_focus: FocusTarget,
     controls: [FocusTarget; 7],
-    marker_anchor: ScrollAnchor,
-    _input_scroll: Subscription,
+    viewport: ScrollHandle,
+    marker_focus: [Target; 3],
+    lookup: uuid::Uuid,
     _input_edit: Subscription,
     query: Option<String>,
     error: Option<(usize, String)>,
@@ -63,8 +71,11 @@ impl NetworkView
             note
         });
         let field_focus = input.read(cx).focus.clone();
-        let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let input_scroll = scroll_focus_if(&field_focus, &marker_anchor, Window::last_input_was_keyboard, window, cx);
+        let marker_focus = [
+            Target::new(field_focus, window, cx),
+            Target::new(cx.focus_handle().tab_index(75).tab_stop(true), window, cx),
+            Target::new(cx.focus_handle().tab_index(76).tab_stop(true), window, cx),
+        ];
         let input_edit = cx.observe(&input, |_, _, cx| cx.notify());
         Self {
             page: Value::Null,
@@ -77,8 +88,9 @@ impl NetworkView
             marker: 0,
             chart_focus: FocusTarget::new(66, window, cx),
             controls: std::array::from_fn(|index| FocusTarget::new(67 + index as isize, window, cx)),
-            marker_anchor,
-            _input_scroll: input_scroll,
+            viewport: scroll.clone(),
+            marker_focus,
+            lookup: uuid::Uuid::new_v4(),
             _input_edit: input_edit,
             query: None,
             error: None,
@@ -121,6 +133,8 @@ impl NetworkView
     fn find_exact(&mut self, project: &Project, detail: &Value, input: &str)
     {
         self.exact = Value::Null;
+        self.marker_focus[1].request();
+        self.lookup = uuid::Uuid::new_v4();
         self.query = Some(input.trim().to_owned());
         self.marker_error = None;
         let Some(frequency_hz) = input.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.) else
@@ -208,10 +222,11 @@ impl NetworkView
         let first = plot.points[0].0 / 1e9;
         let last = plot.points[plot.points.len() - 1].0 / 1e9;
         let x_ticks = axis_ticks(plot.horizontal);
-        let y_ticks = axis_ticks(plot.vertical);
+        let height = chart_height(self.viewport.bounds().size.height);
+        let y_ticks = vertical_ticks(plot.vertical, height);
         let chart = div().id("network-chart").accessibility_id("network-chart")
             .role(Role::Image).aria_label(chart_name)
-            .w_full().h(px(248.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .track_focus(&self.chart_focus.handle()).w_full().h(height).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
             {
@@ -248,7 +263,7 @@ impl NetworkView
                     .when(y_ticks.len() == 1, |axis| axis.justify_center())
                     .children(y_ticks.into_iter().rev().enumerate().map(|(index, value)|
                         status(format!("network-y-tick-{index}"), axis_number(value)).text_xs().whitespace_nowrap())))
-                .child(div().flex_1().min_w_0().child(self.chart_focus.track(chart))))
+                .child(div().flex_1().min_w_0().child(chart)))
             .child(div().ml(px(60.)).px_2().flex()
                 .when(x_ticks.len() > 1, |axis| axis.justify_between())
                 .when(x_ticks.len() == 1, |axis| axis.justify_center())
@@ -256,8 +271,9 @@ impl NetworkView
                     status(format!("network-x-tick-{index}"), axis_number(value / 1e9)).text_xs().whitespace_nowrap())))
             .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}~{}번 · 총 {total}개",
                 offset + 1, offset + samples.len())));
-        panel.child(div().id("network-chart-area").min_w_0().w_full().child(axes))
-            .child(self.sample_controls(offset, next, total, cx))
+        let chart = div().id("network-chart-area").min_w_0().w_full().flex().flex_col().gap_2()
+            .child(axes).child(self.sample_controls(offset, next, total, cx));
+        panel.child(self.chart_focus.track_input(chart))
             .child(self.marker_panel(sample, descriptor, mode, cx))
     }
 
@@ -716,6 +732,17 @@ fn axis_ticks([low, high]: [f64; 2]) -> Vec<f64>
         let fraction = f64::from(index) / 4.;
         low * (1. - fraction) + high * fraction
     }).collect()
+}
+
+/// @brief 짧은 차트는 세로 눈금의 양 끝과 가운데를 남겨 단위가 겹치지 않게 한다.
+fn vertical_ticks(range: [f64; 2], height: Pixels) -> Vec<f64>
+{
+    let ticks = axis_ticks(range);
+    if height < px(148.)
+    {
+        return ticks.into_iter().step_by(2).collect();
+    }
+    ticks
 }
 
 fn chart_frame(bounds: Bounds<Pixels>) -> Bounds<Pixels>

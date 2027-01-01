@@ -13,6 +13,12 @@ pub(super) fn current_query(query: Option<&str>, committed: Option<&str>) -> boo
     query.is_some() && query == committed.map(str::trim)
 }
 
+/// @brief 같은 채널에서 주파수를 다시 찾아도 앞선 조회에서 보낸 고정은 적용하지 않는다.
+pub(super) fn can_pin(request: uuid::Uuid, current: uuid::Uuid, query: Option<&str>, input: &str) -> bool
+{
+    request == current && current_query(query, Some(input))
+}
+
 #[derive(Clone, Copy)]
 enum MarkerAction
 {
@@ -62,29 +68,34 @@ impl NetworkView
         }).collect();
         let mut controls = div().flex().flex_wrap().items_center().gap_2()
             .child(div().w(px(228.)).child(self.input.clone()))
-            .child(self.marker_button(MarkerAction::Find, cx));
+            .child(self.marker_button(MarkerAction::Find, cx).track_focus(&self.marker_focus[1].focus));
         if can_fix
         {
-            controls = controls.child(self.marker_button(MarkerAction::Pin, cx));
+            controls = controls.child(div().id(format!("network-pin-{}", self.lookup))
+                .child(self.marker_button(MarkerAction::Pin, cx).track_focus(&self.marker_focus[2].focus)));
         }
+        let mut removals = Vec::new();
         for (&bits, _) in fixed.into_iter().flatten()
         {
             let focus = remove_focus.clone();
             let frequency = f64::from_bits(bits);
             let button = named_control(format!("network-fixed-remove-{bits}"), format!("{frequency} Hz 고정 해제"), 77);
-            controls = controls.child(command(button, cx, move |view, _|
+            removals.push(command(button, cx, move |view, _|
             {
                 if let Some(points) = view.network.fixed.get_mut(&view.network.channel)
                 {
                     points.remove(&bits);
+                    view.network.marker_focus[0].request();
                 }
                 Some(focus.clone())
             }));
         }
-        div().id("network-marker-area").flex().flex_col().gap_2()
-            .child(table_with_spans("network-marker-table", "고정 회로망 표본",
-                &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], &[3, 4, 4, 5, 3, 2], rows))
-            .child(div().id("network-marker-actions").anchor_scroll(Some(self.marker_anchor.clone())).child(controls))
+        // 좁은 본문에서도 고정 해제 두 개를 주파수 입력 옆에 둔다.
+        if !can_fix && !removals.is_empty() && removals.len() <= 2
+        {
+            controls = controls.child(div().flex().flex_col().gap_1().children(removals.drain(..)));
+        }
+        let controls = div().flex().flex_col().gap_2().child(controls)
             .when(current && self.exact["found"] == false, |panel|
             {
                 panel.child(status("network-exact-missing", "입력한 주파수의 기록 표본이 없습니다.".to_owned()))
@@ -92,13 +103,21 @@ impl NetworkView
             .when_some(self.marker_error.as_ref().filter(|_| current), |panel, error|
             {
                 panel.child(alert("network-marker-error", error))
-            })
+            });
+        let panel = div().flex().flex_col().gap_2()
+            .child(table_with_spans("network-marker-table", "고정 회로망 표본",
+                &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], &[3, 4, 4, 5, 3, 2], rows))
+            .child(div().id("network-marker-actions").child(controls));
+        let panel = self.marker_focus.iter().fold(panel, |group, target| target.track_from_end(&self.viewport, group));
+        div().id("network-marker-area").flex().flex_col().gap_2().child(panel)
+            .when(!removals.is_empty(), |area| area.child(div().flex().flex_wrap().gap_2().children(removals)))
     }
 
     /// @brief 그린 뒤 도착한 접근성 호출에서도 현재 입력과 마지막 조회를 다시 대조한다.
     fn marker_button(&self, action: MarkerAction, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let input = self.input.clone();
+        let lookup = self.lookup;
         let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
         {
             let note = input.read(cx);
@@ -107,21 +126,24 @@ impl NetworkView
             {
                 return;
             };
-            workspace.update_results(|view, project|
+            let applied = workspace.update_results(|view, project|
             {
                 match action
                 {
                     MarkerAction::Find => view.network.find_exact(project, &view.detail, &value),
                     MarkerAction::Pin =>
                     {
-                        if current_query(view.network.query.as_deref(), Some(&value))
+                        if !can_pin(lookup, view.network.lookup, view.network.query.as_deref(), &value)
                         {
-                            view.network.fix_exact();
+                            return false;
                         }
+                        view.network.fix_exact();
+                        view.network.marker_focus[0].request();
                     }
                 }
+                true
             });
-            if matches!(action, MarkerAction::Pin)
+            if applied == Some(true) && matches!(action, MarkerAction::Pin)
             {
                 focus.focus(window, cx);
             }

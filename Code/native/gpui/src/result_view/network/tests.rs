@@ -70,3 +70,30 @@ fn pinned_page_must_match_requested_sample()
     response["page"]["samples"][0]["index"] = json!(63);
     assert!(!corresponds(&response, &detail, [0, 1], 64));
 }
+
+/// @brief 조회가 바뀌거나 입력을 다시 편집하면 이전 추가 요청을 폐기한다.
+#[test]
+fn pin_command_belongs_to_one_lookup()
+{
+    use super::markers::can_pin;
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
+    assert!(!can_pin(first, second, Some("3280000000"), "3280000000"));
+    assert!(!can_pin(second, second, Some("3280000000"), "3260000000"));
+    assert!(can_pin(second, second, Some("3280000000"), "3280000000"));
+}
+
+/// @brief 도크를 제외한 작업 영역이 작아지면 눈금과 키보드 안내를 위한 높이를 남긴다.
+#[test]
+fn chart_reserves_space_for_labels()
+{
+    use super::{chart_height, px, vertical_ticks};
+    assert_eq!(chart_height(px(800.)), px(248.));
+    assert_eq!(chart_height(px(320.)), px(156.));
+    assert_eq!(chart_height(px(259.)), px(96.));
+    assert_eq!(chart_height(px(20.)), px(96.));
+    let range = [-20., 0.];
+    assert_eq!(vertical_ticks(range, px(96.)), [-20., -10., 0.]);
+    assert_eq!(vertical_ticks(range, px(248.)).len(), 5);
+    assert_eq!(vertical_ticks([0., 0.], px(96.)), [0.]);
+}
