@@ -289,7 +289,7 @@ impl CatalogView
         {
             return;
         }
-        let (Some(ReviewEditor::Port(editor)),Some(review)) = (&self.editor,&self.review) else
+        let (Some(ReviewEditor::Port(editor)),Some(review)) = (&mut self.editor,&self.review) else
         {
             return;
         };

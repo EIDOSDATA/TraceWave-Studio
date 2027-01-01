@@ -4,6 +4,20 @@ use super::diagnostics::Conflicts;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// @brief 창을 나가려다 계속 편집할 때 빈 근거와 비유한 좌표는 유지하고 교정한 값은 건너뛴다.
+#[test]
+fn pending_input_errors_take_precedence_only_until_corrected()
+{
+    let end_y = super::Rejected::Coordinate(1, 1);
+    for raw in ["NaN", "inf", "-inf", "  ", "문자", "1e999"]
+    {
+        assert!(end_y.unresolved(raw));
+    }
+    assert!(!end_y.unresolved(" 4.500 "));
+    assert!(super::Rejected::Reason.unresolved("  "));
+    assert!(!super::Rejected::Reason.unresolved("급전 근거"));
+}
+
 /// @brief 한쪽 끝점의 차단 진단을 만든다.
 fn issue(id: Uuid, endpoint: &str) -> Value
 {

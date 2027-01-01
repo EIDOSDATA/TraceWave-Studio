@@ -61,9 +61,37 @@ impl ReviewPort
     }
 }
 
+/// @brief 현재 편집기의 거절된 원문과 직전 후보의 접면 진단을 구분한다.
+#[derive(Clone, Copy)]
+enum Rejected
+{
+    Coordinate(usize, usize),
+    Reason,
+}
+
+/// @brief 검토할 때와 오류를 다시 확인할 때 같은 유한 실수 기준을 사용한다.
+fn coordinate(raw: &str) -> Option<f64>
+{
+    raw.trim().parse::<f64>().ok().filter(|number| number.is_finite())
+}
+
+impl Rejected
+{
+    /// @brief 원문이 이미 고쳐졌으면 이전 입력 오류로 초점을 되돌리지 않는다.
+    fn unresolved(self, raw: &str) -> bool
+    {
+        match self
+        {
+            Self::Coordinate(..) => coordinate(raw).is_none(),
+            Self::Reason => raw.trim().is_empty(),
+        }
+    }
+}
+
 pub(super) struct PortEditor
 {
     pub(super) index: usize,
+    rejected: Option<Rejected>,
     pub(super) previous_scroll: Point<Pixels>,
     pub(super) reference: Option<Value>,
     points: [[Entity<Note>; 3]; 2],
@@ -112,23 +140,38 @@ impl PortEditor
         });
         let editor = Self
         {
-            index, previous_scroll, points, point_targets, reason, reason_target, actions,
+            index, rejected: None, previous_scroll, points, point_targets, reason, reason_target, actions,
             has_override: update.is_some(), reference: None,
         };
         editor.focus_input(port, window, cx);
         editor
     }
 
-    /// @brief 편집을 처음 열 때와 이동 확인을 취소할 때 같은 접면으로 돌아간다.
+    /// @brief 편집 중의 오류가 남아 있으면 해당 칸을 우선하고, 없으면 마지막 검토에서 미해결인 접면으로 돌아간다.
     pub(super) fn focus_input(&self, port: &ReviewPort, window: &mut Window, cx: &mut App)
     {
+        if let Some(rejected) = self.rejected
+        {
+            let (field, target) = match rejected
+            {
+                Rejected::Coordinate(point, axis) => (&self.points[point][axis], &self.point_targets[point][axis]),
+                Rejected::Reason => (&self.reason, &self.reason_target),
+            };
+            if rejected.unresolved(field.read(cx).value())
+            {
+                target.request();
+                target.focus.focus(window, cx);
+                return;
+            }
+        }
         let (point, axis) = port.conflicts.first();
         self.point_targets[point][axis].focus.focus(window, cx);
     }
 
     /// @brief 기존 포트 ID에 새 좌표만 연결하고 나머지 후보의 변경을 유지한다.
-    pub(super) fn update(&self, input: &Value, port: &ReviewPort, restore: bool, window: &mut Window, cx: &mut App) -> Result<Value>
+    pub(super) fn update(&mut self, input: &Value, port: &ReviewPort, restore: bool, window: &mut Window, cx: &mut App) -> Result<Value>
     {
+        self.rejected = None;
         let mut input = input.clone();
         let spec = input["specification"].as_object_mut().ok_or(Error::Schema("PCB 채택 명세가 필요합니다."))?;
         let mut updates = spec.get("port_updates").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -147,9 +190,10 @@ impl PortEditor
             {
                 for (axis, value) in row.iter_mut().enumerate()
                 {
-                    let text = self.points[point][axis].read(cx).value().trim();
-                    let Some(number) = text.parse::<f64>().ok().filter(|number| number.is_finite()) else
+                    let text = self.points[point][axis].read(cx).value();
+                    let Some(number) = coordinate(text) else
                     {
+                        self.rejected = Some(Rejected::Coordinate(point, axis));
                         self.point_targets[point][axis].focus.focus(window, cx);
                         return Err(Error::Schema("선택한 급전 좌표에 유한한 숫자를 mm 단위로 입력하십시오."));
                     };
@@ -159,6 +203,7 @@ impl PortEditor
             let reason = self.reason.read(cx).value().trim();
             if reason.is_empty()
             {
+                self.rejected = Some(Rejected::Reason);
                 self.reason_target.focus.focus(window, cx);
                 return Err(Error::Schema("급전 좌표를 바꾸는 근거를 입력하십시오."));
             }
