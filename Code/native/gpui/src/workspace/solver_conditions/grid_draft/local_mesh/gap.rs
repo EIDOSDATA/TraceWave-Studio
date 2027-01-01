@@ -1,8 +1,8 @@
 //! @brief 명시 간극의 이름과 모델 좌표를 국부 격자 초안에서 편집한다.
 
 use super::{AXES, Workspace, issue};
-use crate::note::Note;
-use gpui::{Context, Div, Entity, FocusHandle, div, prelude::*, px};
+use crate::{note::Note, workspace::FocusTarget};
+use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*, px};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 
@@ -10,6 +10,7 @@ pub(super) struct GapTarget
 {
     name: Entity<Note>,
     coordinates: [Entity<Note>; 6],
+    input_focus: Vec<FocusTarget>,
 }
 
 /// @brief 편집과 이탈 확인에서 축, 좌표 방향과 단위를 같은 이름으로 표시한다.
@@ -29,7 +30,7 @@ pub(super) fn coordinate_title(index: usize) -> String
 
 impl GapTarget
 {
-    pub(super) fn new(previous: &Value, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(previous: &Value, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let name = cx.new(|cx| Note::new("solver-local-gap-name", "간극 이름", cx).with_tab_index(60)
             .with_value(previous["name"].as_str().unwrap_or_default().to_owned()));
@@ -39,7 +40,9 @@ impl GapTarget
             cx.new(|cx| Note::new(format!("solver-local-gap-coordinate-{index}"), coordinate_title(index), cx)
                 .with_tab_index(61 + index as isize).with_value(initial))
         });
-        Self { name, coordinates }
+        let input_focus = std::iter::once(&name).chain(&coordinates)
+            .map(|input| FocusTarget::for_input(input.read(cx).focus.clone(), window, cx)).collect();
+        Self { name, coordinates, input_focus }
     }
 
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
@@ -75,9 +78,9 @@ impl GapTarget
 
     pub(super) fn render(&self) -> Div
     {
-        div().flex().flex_col().gap_2().child(self.name.clone())
-            .child(div().flex().flex_wrap().gap_2().children(self.coordinates.iter().map(|coordinate|
-                div().min_w(px(145.)).flex_1().child(coordinate.clone()))))
+        div().flex().flex_col().gap_2().child(self.input_focus[0].track_input(self.name.clone()))
+            .child(div().flex().flex_wrap().gap_2().children(self.coordinates.iter().zip(&self.input_focus[1..])
+                .map(|(coordinate, focus)| focus.track_input(coordinate.clone()).min_w(px(145.)).flex_1())))
     }
 
     /// @brief 기존 표현이 같은 좌표는 그대로 사용하고 축마다 시작과 끝을 검증한다.

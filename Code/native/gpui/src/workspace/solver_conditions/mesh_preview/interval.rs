@@ -3,7 +3,7 @@
 use super::{AXES, MeshPreview, Section, Workspace, rows};
 use super::super::Pane;
 use crate::workspace::focus_reveal;
-use gpui::{Context, Div, FocusHandle, Pixels, ScrollHandle, Size, Window};
+use gpui::{Bounds, Context, Div, FocusHandle, Pixels, ScrollHandle, Size, Window, px};
 use std::cell::Cell;
 use std::rc::Rc;
 use uuid::Uuid;
@@ -15,6 +15,18 @@ pub(in crate::workspace::solver_conditions) struct Selection
     pub(super) focus: FocusHandle,
     scroll: ScrollHandle,
     shown: Rc<Cell<Option<Size<Pixels>>>>,
+}
+
+/// @brief 제목과 그림까지 들어가면 함께 노출하고 작은 창에서는 선택 단추와 계산 표를 우선한다.
+fn interval_bounds(children: &[Bounds<Pixels>], height: Pixels) -> Option<Bounds<Pixels>>
+{
+    let all = children.first()?.union(children.last()?);
+    if let [_, buttons, table, _] = children
+        && all.size.height + px(12.) > height
+    {
+        return Some(buttons.union(table));
+    }
+    Some(all)
 }
 
 impl Selection
@@ -33,10 +45,10 @@ impl Selection
                 return;
             }
             let size = scroll.bounds().size;
-            if let (Some(first), Some(last)) = (children.first(), children.last())
+            if let Some(target) = interval_bounds(&children, size.height)
                 && shown.replace(Some(size)) != Some(size)
             {
-                focus_reveal::reveal(&scroll, first.union(last), window);
+                focus_reveal::reveal(&scroll, target, window);
             }
         })
     }
@@ -107,4 +119,16 @@ impl Workspace
         focus.focus(window, cx);
         cx.notify();
     }
+}
+
+/// @brief 구간 선택과 마지막 설정 경로까지 작은 창 본문에 함께 들어가야 한다.
+#[test]
+fn interval_bounds_keep_buttons_and_computed_rows_together()
+{
+    use gpui::{point, size};
+    let row = |y, h| Bounds::new(point(px(0.), px(y)), size(px(620.), px(h)));
+    let parts = [row(0., 25.), row(30., 68.), row(103., 242.), row(350., 105.)];
+    assert_eq!(interval_bounds(&parts, px(336.)), Some(parts[1].union(&parts[2])));
+    assert_eq!(interval_bounds(&parts, px(467.)), Some(parts[0].union(&parts[3])));
+    assert_eq!(interval_bounds(&[], px(336.)), None);
 }

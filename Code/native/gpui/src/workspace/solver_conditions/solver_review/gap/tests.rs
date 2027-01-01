@@ -55,3 +55,23 @@ fn feed_gap_command_tracks_its_check()
     }
     assert!(Source::read(revision, condition, &result).is_none());
 }
+
+/// @brief 차단 원인 조회는 허용하지만 재검사 직전의 상세 명령은 승인하지 않는다.
+#[test]
+fn grid_detail_tracks_current_check_even_when_blocked()
+{
+    let revision = Uuid::new_v4();
+    let condition = Uuid::new_v4();
+    let mut result = preview(revision, condition);
+    let old = Source::detail(revision, condition, &result).unwrap();
+    assert_ne!(Some(old), Source::detail(revision, condition, &preview(revision, condition)));
+    assert!(Source::detail(revision, Uuid::new_v4(), &result).is_none());
+    assert!(Source::detail(Uuid::new_v4(), condition, &result).is_none());
+    if let MeshPreview::Ready { report, .. } = &mut result
+    {
+        report["blocking_diagnostics"] = json!([{"code":"E_UNSUPPORTED"}]);
+        report["mesh"] = json!(null);
+    }
+    assert_eq!(Source::detail(revision, condition, &result), Some(old));
+    assert!(Source::read(revision, condition, &result).is_none());
+}

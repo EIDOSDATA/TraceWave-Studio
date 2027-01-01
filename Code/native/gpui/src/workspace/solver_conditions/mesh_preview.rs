@@ -126,11 +126,12 @@ fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&S
     ];
     let data = comparisons.into_iter().enumerate().map(|(index, (title, value))|
         (format!("solver-mesh-axis-row-{index}"), vec![title.to_owned(), value])).collect();
-    let interval_panel = div().flex().flex_col().gap_2()
+    let interval_panel = div().flex().flex_col().gap_1()
+        .child(section_title("계산 구간"))
         .child(interval_controls(request, report, intervals, selected, cx))
+        .when_some(selected_interval, |pane, interval| pane.child(interval_detail(interval)))
         .child(grid_strip(axis_name, lines, model, highlighted, inner,
-            [axis["pml_cells"][0].as_u64(), axis["pml_cells"][1].as_u64()]))
-        .when_some(selected_interval, |pane, interval| pane.child(interval_detail(interval)));
+            [axis["pml_cells"][0].as_u64(), axis["pml_cells"][1].as_u64()]));
     let interval_panel = if let Some(selection) = selected
     {
         selection.track(interval_panel)
@@ -186,8 +187,7 @@ fn interval_controls(request: Uuid, report: &Value, intervals: &[Value], selecte
                 view.select_solver_mesh_interval(request, index, window, cx);
             }))
     });
-    div().flex().flex_col().gap_1().child(section_title("계산 구간"))
-        .child(div().flex().flex_wrap().gap_2().children(controls))
+    div().flex().flex_wrap().gap_1().children(controls)
 }
 
 /// @brief 계산된 좌표와 실제 교차·포함 셀 수를 단위와 함께 읽을 수 있게 나타낸다.

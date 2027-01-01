@@ -1,7 +1,7 @@
 //! @brief 급전과 명시 간극에 적용할 국부 격자의 목표 폭과 우선순위를 편집한다.
 
 use super::{Workspace, control, label, section_title, text, uuid};
-use crate::{note::Note, workspace::named_control};
+use crate::{note::Note, workspace::{FocusTarget, named_control}};
 use gpui::{Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, Stateful, Window, div, prelude::*, px};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
@@ -23,6 +23,7 @@ pub(super) struct LocalMeshDraft
     add_gap_focus: FocusHandle,
     edit_focus: Vec<FocusHandle>,
     anchor: ScrollAnchor,
+    scroll: ScrollHandle,
 }
 
 struct RuleDraft
@@ -31,6 +32,7 @@ struct RuleDraft
     target: RuleTarget,
     widths: [Entity<Note>; 3],
     priority: Entity<Note>,
+    quantity_focus: [FocusTarget; 4],
 }
 
 enum RuleTarget
@@ -46,7 +48,7 @@ impl LocalMeshDraft
         let edit_focus = (0..saved.len()).map(|index| cx.focus_handle().tab_index(64 + index as isize).tab_stop(true)).collect();
         let add_object_focus = std::array::from_fn(|index| cx.focus_handle().tab_index(60 + index as isize).tab_stop(true));
         Self { saved: saved.to_vec(), targets: targets.to_vec(), edit: None, add_object_focus,
-            add_gap_focus: cx.focus_handle().tab_index(63).tab_stop(true), edit_focus, anchor: ScrollAnchor::for_handle(scroll) }
+            add_gap_focus: cx.focus_handle().tab_index(63).tab_stop(true), edit_focus, anchor: ScrollAnchor::for_handle(scroll.clone()), scroll }
     }
 
     /// @brief 편집한 규칙만 바꾸고 다른 종류와 사용자가 저장한 원문을 그대로 보낸다.
@@ -107,24 +109,25 @@ impl LocalMeshDraft
             RuleTarget::Gap(gap) => gap.focus_error(path, cx),
             _ => None,
         };
-        let focus = if target_focus.is_some()
+        if let Some(focus) = target_focus
         {
-            target_focus
+            if matches!(&edit.target, RuleTarget::Object(_))
+            {
+                self.anchor.scroll_to(window, cx);
+            }
+            focus.focus(window, cx);
+            return;
         }
-        else if path.ends_with(".priority")
+        // 고정 명령줄에 진단이 나타난 다음 배치에서 폭 또는 우선순위 입력란 전체를 드러낸다.
+        let index = if path.ends_with(".priority")
         {
-            Some(edit.priority.read(cx).focus.clone())
+            AXES.len()
         }
         else
         {
-            let axis = AXES.iter().position(|(axis, _)| path.ends_with(&format!(".max_cell_mm.{axis}"))).unwrap_or_default();
-            Some(edit.widths[axis].read(cx).focus.clone())
+            AXES.iter().position(|(axis, _)| path.ends_with(&format!(".max_cell_mm.{axis}"))).unwrap_or_default()
         };
-        self.anchor.scroll_to(window, cx);
-        if let Some(focus) = focus
-        {
-            focus.focus(window, cx);
-        }
+        edit.quantity_focus[index].focus_after_layout(&self.scroll, window, cx);
     }
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
@@ -197,7 +200,7 @@ fn initial_number(value: &Value) -> String
 
 impl RuleDraft
 {
-    fn new(index: usize, previous: &Value, target: RuleTarget, cx: &mut Context<Workspace>) -> Self
+    fn new(index: usize, previous: &Value, target: RuleTarget, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let widths = std::array::from_fn(|index| {
             let (axis, title) = AXES[index];
@@ -208,7 +211,12 @@ impl RuleDraft
         });
         let old_priority = previous["priority"].as_u64().unwrap_or(0);
         let priority = cx.new(|cx| Note::new("solver-local-priority", "우선순위", cx).with_tab_index(78).with_value(old_priority.to_string()));
-        Self { index, target, widths, priority }
+        let quantity_focus = std::array::from_fn(|index|
+        {
+            let input = widths.get(index).unwrap_or(&priority);
+            FocusTarget::for_input(input.read(cx).focus.clone(), window, cx)
+        });
+        Self { index, target, widths, priority, quantity_focus }
     }
 
     fn value(&self, previous: &Value, cx: &Context<Workspace>) -> Result<Value>
@@ -251,7 +259,7 @@ impl RuleDraft
         };
         div().flex().flex_col().gap_2().child(target)
             .child(div().flex().flex_wrap().gap_2().children(self.widths.iter().chain(std::iter::once(&self.priority))
-            .map(|input| div().min_w(px(155.)).flex_1().child(input.clone()))))
+                .zip(&self.quantity_focus).map(|(input, focus)| focus.track_input(input.clone()).min_w(px(155.)).flex_1())))
             .child(div().flex().child(control("solver-local-mesh-cancel", "국부 격자 편집 취소", 79)
                 .on_click(cx.listener(|view, _, window, cx| view.cancel_local_rule(window, cx)))))
     }
@@ -274,9 +282,9 @@ impl Workspace
                 }
                 else
                 {
-                    RuleTarget::Gap(GapTarget::new(previous, cx))
+                    RuleTarget::Gap(GapTarget::new(previous, window, cx))
                 };
-                let edit = RuleDraft::new(slot, previous, target, cx);
+                let edit = RuleDraft::new(slot, previous, target, window, cx);
                 let focus = match &edit.target
                 {
                     RuleTarget::Gap(gap) => Some(gap.name_focus(cx)),

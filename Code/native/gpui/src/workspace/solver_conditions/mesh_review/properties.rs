@@ -79,14 +79,7 @@ pub(in crate::workspace::solver_conditions) fn features(report: &Value) -> Div
     let cells = cell_count(mesh);
     let memory = shown(&estimate["memory_bytes"], "바이트");
     let time = output_review::time_range(estimate);
-    let basis = if report["estimated"]["kind"] == "initial_estimate_not_measured"
-    {
-        "현재 입력의 추정치 · 미계측"
-    }
-    else
-    {
-        "계측 근거 미정"
-    };
+    let basis = super::resource_basis(report);
     div().min_w_0().flex().flex_col().gap_1().p_2()
         .child(section_title("메시 검토").text_sm().font_weight(FontWeight::SEMIBOLD).pb_1())
         .child(heading("표시"))
@@ -108,6 +101,17 @@ mod tests
 {
     use super::{cell_count, minimum_dielectric};
     use serde_json::json;
+
+    /// @brief 실행 전 추정 근거가 없으면 자원 사용량을 단정하지 않는다.
+    #[test]
+    fn resources_describe_the_estimate_only_for_the_reported_kind()
+    {
+        use super::super::resource_basis;
+        let report = json!({"estimated":{"kind":"initial_estimate_not_measured"}});
+        assert_eq!(resource_basis(&report), "현재 입력 기준 · 실행 전 추정");
+        assert_eq!(resource_basis(&json!({})), "자원 추정 근거 미정");
+        assert_eq!(resource_basis(&json!({"estimated":{"kind":"unknown"}})), "자원 추정 근거 미정");
+    }
 
     /// @brief 격자선 수와 셀 수를 구분하고, 빠진 축을 셀 0개로 잘못 표시하지 않는다.
     #[test]

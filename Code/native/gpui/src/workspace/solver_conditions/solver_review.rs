@@ -92,28 +92,25 @@ impl InputReview
     }
 
     /// @brief 자원 표를 모두 읽은 뒤 축별 상세 단추와 상단 연구 명령으로 이동한다.
-    fn mesh(&self, report: &Value, source: Option<gap::Source>, cx: &mut Context<Workspace>) -> Div
+    fn mesh(&self, report: &Value, source: Option<gap::Source>, detail: Option<gap::Source>,
+        window: &Window, cx: &mut Context<Workspace>) -> Div
     {
-        let drawing = mesh_review::plot(report, |number, index, name, metrics|
+        let drawing = mesh_review::plot(report, window, |number, index, name, metrics|
         {
             gap::button(source, self.gaps.get(number), number, index, name, metrics, cx)
         });
         let plot = review_group("solver-review-mesh-plot-focus", "계산 격자와 형상").child(drawing);
         let resources = review_group("solver-review-mesh-resources-focus", "해석 자원과 세부 격자")
             .child(mesh_review::resources(report));
-        let detail = control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
-            .on_click(cx.listener(|view, _, window, cx|
-            {
-                if let Some(conditions) = view.conditions.as_mut()
-                {
-                    conditions.section = super::Section::Grid;
-                }
-                view.open_solver_conditions(window, cx);
-            }));
         div().flex().flex_col().gap_2()
             .child(self.plot.track_section(plot))
             .child(self.resources.track_section(resources))
-            .child(self.detail.track(detail))
+            .when_some(detail, |body, source|
+            {
+                let action = control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
+                    .on_click(cx.listener(move |view, _, window, cx| view.open_checked_grid(source, window, cx)));
+                body.child(div().id(format!("solver-review-detail-{}", source.request)).child(self.detail.track(action)))
+            })
     }
 }
 
@@ -146,7 +143,8 @@ impl ConditionsView
             self.review.gaps.resize_with(count, || FocusTarget::new(36, window, cx));
             let body = match checked
             {
-                Some(report) => return (panel.child(self.review.mesh(report, self.gap_source(), cx)), mesh_review::features(report)),
+                Some(report) => return (panel.child(self.review.mesh(report, self.gap_source(), self.detail_source(), window, cx)),
+                    mesh_review::features(report)),
                 None if current.is_some() && saved_is_current && preview.is_none() => panel.child(
                     review_message("solver-review-mesh-waiting", Role::Status, "현재 입력 검사 뒤 계산 격자와 자원을 볼 수 있습니다.".to_owned())),
                 None => panel.child(self.input_overview(None, condition, preview, saved_is_current, cx)),

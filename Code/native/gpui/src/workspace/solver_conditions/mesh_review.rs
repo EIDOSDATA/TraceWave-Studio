@@ -163,7 +163,7 @@ fn rectangle(value: &Value) -> Option<[f64; 4]>
 }
 
 /// @brief 계산 영역을 줄여야 하는 작은 창에서는 국부 특징을 그림 아래로 내린다.
-pub(super) fn plot(report: &Value, gap: impl FnMut(usize, usize, &str, String) -> Div) -> Div
+pub(super) fn plot(report: &Value, window: &Window, gap: impl FnMut(usize, usize, &str, String) -> Div) -> Div
 {
     let Some(drawing) = MeshDrawing::read(report) else
     {
@@ -171,10 +171,12 @@ pub(super) fn plot(report: &Value, gap: impl FnMut(usize, usize, &str, String) -
     };
     let caption = format!("XY 계산 격자 · X {}선 · Y {}선 · 급전 {}개",
         drawing.lines[0].len(), drawing.lines[1].len(), drawing.ports.len());
+    // 짧은 창에서도 제목과 범례가 들어갈 공간을 남기고 XY 평면의 종횡비는 투영에서 보존한다.
+    let height = (window.viewport_size().height * 0.5 - window.rem_size() * 3.5).clamp(px(220.), px(320.));
     let plot = div().min_w_0().flex_basis(px(394.)).flex_grow(3.).flex().flex_col().gap_1()
         .child(label("solver-review-xy-count", caption.clone()))
         .child(div().id("solver-review-xy").accessibility_id("solver-review-xy").role(Role::Image)
-            .aria_label(caption).h(px(320.)).w_full().bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .aria_label(caption).h(height).w_full().bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| drawing.paint(window, bounds)).size_full()))
         .child(label("solver-review-xy-legend", "초록 유전체 · 주황 도체 · 적갈색 급전 · 파랑 계산 격자선".to_owned()));
     div().flex().flex_wrap().gap_3().child(plot)
@@ -196,19 +198,32 @@ fn cell_count(mesh: &Value) -> String
     count.map_or_else(|| "미정".to_owned(), |value| format!("{value}개"))
 }
 
+/// @brief 현재 입력의 예상치와 실제 해석에서 기록한 자원 사용량을 구분한다.
+fn resource_basis(report: &Value) -> &'static str
+{
+    if report["estimated"]["kind"] == "initial_estimate_not_measured"
+    {
+        "현재 입력 기준 · 실행 전 추정"
+    }
+    else
+    {
+        "자원 추정 근거 미정"
+    }
+}
+
 pub(super) fn resources(report: &Value) -> Div
 {
     let mesh = &report["mesh"];
-    let headers = ["계산 격자점", "셀", "실측치"];
+    let headers = ["계산 격자점", "셀", "자원 사용량"];
     let values = [
         shown(&report["estimated"]["estimated_grid_points"], "개"),
         cell_count(mesh),
-        "미연결".to_owned(),
+        resource_basis(report).to_owned(),
     ];
     let data = headers.into_iter().zip(values).enumerate().map(|(index, (title, value))|
         (format!("solver-review-mesh-resource-{index}"), vec![title.to_owned(), value])).collect();
     div().flex().flex_col().gap_2()
-        .child(table_with_spans("solver-review-mesh-resources", "계산 격자와 계측", &["항목", "계산 값"], &[2, 3], data))
+        .child(table_with_spans("solver-review-mesh-resources", "계산 격자와 자원 추정", &["항목", "계산 값"], &[2, 3], data))
         .child(output_review::budget(report))
         .child(label("solver-review-mesh-sha", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
 }

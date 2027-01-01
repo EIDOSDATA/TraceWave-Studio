@@ -83,7 +83,8 @@ function Assert-MeshProperties($Window)
     $limit = (Get-SolverReviewElement $Window 'solver-output-budget-time-limit-1').Current.Name
     $message = (Get-SolverReviewElement $Window 'solver-review-mesh-limit').Current.Name
     if (!$limit -or !$message.Contains("상한 $limit") -or
-        (Get-SolverReviewElement $Window 'solver-review-mesh-basis').Current.Name -cne '현재 입력의 추정치 · 미계측')
+        (Get-SolverReviewElement $Window 'solver-review-mesh-basis').Current.Name -cne '현재 입력 기준 · 실행 전 추정' -or
+        (Get-SolverReviewElement $Window 'solver-review-mesh-resource-2-1').Current.Name -cne '현재 입력 기준 · 실행 전 추정')
     {
         throw '실행 상한과 추정 근거를 확인할 수 없습니다.'
     }
