@@ -1,17 +1,31 @@
 //! @brief 기록된 θ·φ 묶음과 개별 방위각을 이동하고 첫 행과 마지막 행에서 초점을 되돌린다.
 
 use super::{PHI_PAGE_SIZE, RadiationView, Tab, Workspace, control, number, status};
-use gpui::{Context, Div, FontWeight, div, prelude::*, rgb};
+use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, rgb};
 
 impl RadiationView
 {
+    /// @brief 좁은 작업면에서도 선택 방위각과 같은 표의 극각을 표시한다.
+    pub(super) fn theta_label(&self, theta: f64, rows: usize) -> Stateful<Div>
+    {
+        status("radiation-theta", format!("θ {theta}° · {}번 · 총 {rows}개", self.theta + 1))
+    }
+
+    /// @brief 표를 넘겨도 전체 표본의 순번과 각도를 함께 읽는다.
+    pub(super) fn phi_label(&self, columns: usize) -> Stateful<Div>
+    {
+        let azimuth = number(&self.page["phi_deg"][self.selected_phi], 1., "°");
+        status("radiation-selected-phi", format!("선택 φ {azimuth} · {}번 · 총 {columns}개", self.selected_phi + 1))
+            .font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x174982))
+    }
+
     /// @brief 표본이 있는 범위에서만 이전·다음 버튼을 만들고 이동 후에도 표시된 버튼에 초점을 둔다.
     pub(super) fn controls(
-        &self, theta: f64, rows: usize, columns: usize, end: usize, cx: &mut Context<Workspace>,
+        &self, theta: f64, rows: usize, columns: usize, end: usize, compact: bool, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let mut row = div().flex().flex_wrap().items_center().gap_2()
-            .child(status("radiation-theta", format!("θ {theta}° · {}번 · 총 {rows}개", self.theta + 1)));
+            .when(!compact, |line| line.child(self.theta_label(theta, rows)));
         for (next, id, title, focus, index) in [
             (false, "radiation-theta-prev", "이전 θ", &self.previous_theta, 35),
             (true, "radiation-theta-next", "다음 θ", &self.next_theta, 36),
@@ -49,10 +63,8 @@ impl RadiationView
             })));
         }
         row = row.child(status("radiation-phi", format!("φ 표본 {}~{end}번 · 총 {columns}개", self.phi_offset + 1)));
-        let azimuth = number(&self.page["phi_deg"][self.selected_phi], 1., "°");
         let mut samples = div().flex().flex_wrap().items_center().gap_2()
-            .child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {}번 · 총 {columns}개", self.selected_phi + 1))
-                .font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x174982)));
+            .when(!compact, |line| line.child(self.phi_label(columns)));
         for (next, id, title, focus, index) in [
             (false, "radiation-phi-prev", "이전 φ 묶음", &self.previous_phi, 37),
             (true, "radiation-phi-next", "다음 φ 묶음", &self.next_phi, 38),

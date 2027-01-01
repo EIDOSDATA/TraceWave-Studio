@@ -79,7 +79,8 @@ impl ResultView
         let reversed = sides.is_some() && crate::preferences::layout(cx).reverse_results();
         let empty = self.displayed_detail().is_null() && matches!(self.tab,
             Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field);
-        let compact = empty && sides.is_none();
+        let unrecorded = self.tab == Tab::Polarization && self.metrics["status"] == "unavailable";
+        let compact = (empty || unrecorded) && sides.is_none();
         let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
             .role(Role::Group).min_h_0().flex_none().bg(rgb(0xffffff))
             .when(reversed, |panel| panel.border_l_1()).when(!reversed, |panel| panel.border_r_1())
@@ -104,7 +105,7 @@ impl ResultView
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
             .child(self.properties(project));
         // 좁은 창에서 선택 전에는 고정 탭이 분석 종류를 표시하므로 같은 제목을 한 번 더 쌓지 않는다.
-        let result = if compact { self.unselected(project, true, cx) } else { self.result(project, cx) };
+        let result = if empty && compact { self.unselected(project, true, cx) } else { self.result(project, cx) };
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
             .when(empty && sides.is_some(), |body| body.flex_grow(1.))
             .child(result)
@@ -119,7 +120,7 @@ impl ResultView
                 .when(reversed, |row| row.flex_row_reverse())
                 .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll()));
         }
-        workbench.child(content.child(sources.w_full().max_h(stacked_source_height(empty))).child(body).child(conditions.w_full()))
+        workbench.child(content.child(sources.w_full().max_h(stacked_source_height(compact))).child(body).child(conditions.w_full()))
     }
 
     /// @brief 분석 탭에서 제공하는 속성만 작업대의 속성 패널에 표시한다.
@@ -270,10 +271,10 @@ impl ResultView
     }
 }
 
-/// @brief 원본을 고르기 전에는 먼저 선택할 행과 상태·복구 안내를 같은 본문 안에 둔다.
-fn stacked_source_height(empty: bool) -> Pixels
+/// @brief 원본을 고르기 전과 편파 미기록 상태에는 목록의 선택 행과 상태·복구 안내를 같은 본문 안에 둔다.
+fn stacked_source_height(compact: bool) -> Pixels
 {
-    px(if empty { 116. } else { 192. })
+    px(if compact { 116. } else { 192. })
 }
 
 /// @brief 선택 오류는 빈 상태의 안내와 함께, 나머지 분석 오류는 결과 다음에 한 번만 표시한다.
@@ -375,6 +376,17 @@ mod tests
         let prompt = px(15. + 15. + 8. + 55. + 8. + 42. + 8. + 57.);
         assert!(list + prompt <= px(389.));
         assert!(stacked_source_height(false) * 1.5 + prompt > px(389.));
+    }
+
+    /// @brief 과거 실행에 방사 편파가 없으면 원본 두 줄과 화면 제목, 미기록 이유와 조치가 도크 위에 남는다.
+    #[test]
+    fn stacked_polarization_source_keeps_the_missing_record_notice_visible()
+    {
+        let header_and_notice = px(9. + 15. + 58. + 15. + 91.);
+        let list = stacked_source_height(true) * 1.5;
+        assert!(list >= px(94. + 2. * 9.));
+        assert!(list + header_and_notice <= px(389.));
+        assert!(stacked_source_height(false) * 1.5 + header_and_notice > px(389.));
     }
 
     /// @brief 빈 프로젝트에는 가져오기와 해석 검토 단추가 함께 들어가며 차트가 열리면 기존 높이를 쓴다.

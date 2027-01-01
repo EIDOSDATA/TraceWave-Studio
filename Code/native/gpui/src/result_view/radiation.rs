@@ -1,6 +1,6 @@
 //! @brief 같은 실행의 직접 각도 표본과 관측 목표를 표시한다.
 
-use gpui::{Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, Pixels, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::Project;
 
@@ -37,6 +37,7 @@ pub(super) struct RadiationView
     previous_phi: FocusTarget,
     next_phi: FocusTarget,
     table_focus: FocusTarget,
+    viewport: ScrollHandle,
     rows_scroll: ScrollHandle,
     previous_sample: FocusTarget,
     next_sample: FocusTarget,
@@ -48,7 +49,7 @@ pub(super) struct RadiationView
 impl RadiationView
 {
     /// @brief 표와 선택한 방향으로 돌아가는 각 단추의 초점 이동을 등록한다.
-    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
@@ -66,6 +67,7 @@ impl RadiationView
             previous_phi: FocusTarget::new(37, window, cx),
             next_phi: FocusTarget::new(38, window, cx),
             table_focus: FocusTarget::new(44, window, cx),
+            viewport: scroll.clone(),
             rows_scroll: ScrollHandle::new(),
             previous_sample: FocusTarget::new(45, window, cx),
             next_sample: FocusTarget::new(46, window, cx),
@@ -196,19 +198,33 @@ impl RadiationView
         let end = (self.phi_offset + PHI_PAGE_SIZE).min(columns);
         let state = selection::state(&self.page["polarization"][0][self.selected_phi]);
         let (axis, phase) = axis_and_phase(&self.page["polarization"][0][self.selected_phi]);
+        let viewport = self.viewport.bounds().size.height;
+        let height = compact_table_height(viewport);
         let fields = div().id("radiation-sample-area").track_focus(&self.table_focus.handle()).accessibility_id("radiation-sample-area")
             .role(Role::Group).aria_label("기록한 각도의 편파 수치")
             .aria_description("좌우 방위각 · 상하 극각 · Home과 End 처음과 끝 · Ctrl+C 표본 복사")
-            .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf6f9fc)).p_2().w_full().min_w_0()
+            .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf6f9fc)).px_2().w_full().min_w_0()
             .flex().flex_col().gap_1().focus(|style| style.border_color(rgb(0x1464ce)))
-            .on_key_down(cx.listener(actions::key_down))
-            .child(self.controls(theta, rows, columns, end, cx))
+            .on_key_down(cx.listener(actions::key_down));
+        let controls = div().flex().flex_col().gap_1()
+            .child(self.controls(theta, rows, columns, end, height.is_some(), cx))
             .child(status("radiation-sample-state", state))
             .child(status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}")))
             .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs());
-        let group = self.table_focus.track_input(div().flex().flex_col().gap_2()
-            .child(fields)
-            .child(samples::render(self, self.phi_offset..end, cx)));
+        let table = samples::render(self, self.phi_offset..end, height.unwrap_or(px(400.)), cx);
+        let group = if height.is_some()
+        {
+            // 각도와 표가 먼저 들어가야 한다. 이동 단추까지 함께 들어가면 같은 화면에 표시한다.
+            let direction = div().flex().flex_wrap().items_center().gap_2()
+                .child(self.theta_label(theta, rows)).child(self.phi_label(columns));
+            let samples = div().flex().flex_col().gap_1()
+                .child(fields.py(direction_padding(viewport)).child(direction)).child(table);
+            self.table_focus.track_trailing_preview(div().flex().flex_col().gap_2().child(controls).child(samples))
+        }
+        else
+        {
+            self.table_focus.track_input(div().flex().flex_col().gap_2().child(fields.py_2().child(controls)).child(table))
+        };
         let selection = div().id(self.visit.id()).w_full().min_w_0().flex().flex_col().gap_2()
             .child(group)
             .child(status("radiation-convention",
@@ -284,6 +300,18 @@ impl RadiationView
             .when_some(target["reason"].as_str(), |panel, reason|
                 panel.child(status("radiation-target-reason", reason.to_owned())))
     }
+}
+
+/// @brief 짧은 본문에서는 초점 여백과 각도 한 줄을 제외한 높이로 표를 제한하고 두 줄로 감긴 표본 한 행은 남긴다.
+fn compact_table_height(viewport: Pixels) -> Option<Pixels>
+{
+    (viewport < px(700.)).then(|| (viewport - px(60.)).clamp(px(194.), px(400.)))
+}
+
+/// @brief 짧은 본문에서 키 안내의 아랫부분만 걸리지 않도록 남는 여백을 선택 각도의 위아래에 둔다.
+fn direction_padding(viewport: Pixels) -> Pixels
+{
+    if viewport < px(300.) { px(6.) } else { px(0.) }
 }
 
 /// @brief 차트에서 선택한 φ가 편파 표의 처음 또는 끝 열에 있어도 그 표본이 속한 묶음을 연다.

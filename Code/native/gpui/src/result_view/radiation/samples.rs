@@ -1,6 +1,6 @@
 //! @brief 편파 표본의 각 성분을 단위와 함께 배치하고 선택 방향을 강조한다.
 
-use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Pixels, Role, div, prelude::*, px, rgb};
 use std::ops::Range;
 
 use super::{RadiationView, Tab, Workspace, polarization_row};
@@ -8,13 +8,14 @@ use super::{RadiationView, Tab, Workspace, polarization_row};
 const HEADINGS: [&str; 6] = ["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비·상대 위상"];
 
 /// @brief 좁은 창에서 지수가 잘리지 않도록 열 이름과 복소값을 한 묶음으로 줄바꿈한다.
-pub(super) fn render(table: &RadiationView, range: Range<usize>, cx: &mut Context<Workspace>) -> Stateful<Div>
+pub(super) fn render(table: &RadiationView, range: Range<usize>, height: Pixels, cx: &mut Context<Workspace>) -> Div
 {
     let page = &table.page;
-    div().id("radiation-samples").accessibility_id("radiation-samples").role(Role::Table)
+    // 스크롤 한계에는 테두리가 포함되지 않는다. 별도 외곽선 안에서 마지막 행의 아래 끝까지 이동한다.
+    let rows = div().id("radiation-samples").accessibility_id("radiation-samples").role(Role::Table)
         .aria_label("원거리장 편파 표").aria_row_count(range.len()).aria_column_count(HEADINGS.len())
-        .max_h(px(400.)).overflow_y_scroll().track_scroll(&table.rows_scroll)
-        .w_full().min_w_0().flex().flex_col().border_1().border_color(rgb(0xd0d8e3))
+        .max_h(height - px(2.)).overflow_y_scroll().track_scroll(&table.rows_scroll)
+        .w_full().min_w_0().flex().flex_col()
         .children(range.enumerate().map(|(row, index)|
         {
             let (id, cells) = polarization_row(page, index);
@@ -61,5 +62,6 @@ pub(super) fn render(table: &RadiationView, range: Range<usize>, cx: &mut Contex
                 view.radiation.select_phi(index);
                 view.radiation.table_handle()
             })
-        }))
+        }));
+    div().w_full().min_w_0().flex().flex_col().border_1().border_color(rgb(0xd0d8e3)).child(rows)
 }
