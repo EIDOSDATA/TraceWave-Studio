@@ -28,6 +28,14 @@ fn object_kind(key: &str) -> Option<(&'static str, &'static str)>
     KINDS.into_iter().find(|(kind, _)| *kind == key)
 }
 
+/// @brief 교정 중에는 입력과 함께 노출하고 이미 적용한 뒤에는 읽기 전용 값 아래에 표시한다.
+fn name_error(message: &str) -> Stateful<Div>
+{
+    div().id("object-name-error").accessibility_id("object-name-error")
+        .role(Role::Alert).aria_label(message.to_owned()).text_sm().text_color(rgb(0x942b1b))
+        .bg(rgb(0xffeeee)).border_l_2().border_color(rgb(0x942b1b)).px_2().py_1().child(message.to_owned())
+}
+
 /// @brief 탐색 행의 초점과 도면 선택은 다를 수 있으므로 취소 시 따로 복원한다.
 struct NavigationReturn
 {
@@ -77,12 +85,11 @@ impl NameEdit
             .child(label("object-name-target", format!("{kind} · {}", self.label)))
             .when_some(self.geometry.clone(), |panel, text| panel.child(label("object-name-context", text)))
             .when(self.temporary, |panel| panel.child(label("object-name-temporary", "이름 미지정 · 임시 표시".to_owned())))
-            .when(!self.applied, |panel| panel.child(super::compact_design::tracked_input(&self.name, cx)))
+            .when(!self.applied, |panel| panel.child(super::compact_design::tracked_input(&self.name, cx)
+                .when_some(error, |field, message| field.flex().flex_col().gap_2().child(name_error(message)))))
             .when_some(applied_name, |panel, value| panel.child(label("object-name-value", value))
-                .child(label("object-name-read-only", "이름은 적용되었습니다. 새로 편집하려면 먼저 개정을 확인하고 저장하십시오.".to_owned())))
-            .when_some(error, |panel, error| panel.child(div().id("object-name-error").accessibility_id("object-name-error")
-                .role(Role::Alert).aria_label(error.to_owned()).text_sm().text_color(rgb(0x942b1b))
-                .bg(rgb(0xffeeee)).border_l_2().border_color(rgb(0x942b1b)).px_2().py_1().child(error.to_owned())))
+                .child(label("object-name-read-only", "이름은 적용되었습니다. 새로 편집하려면 먼저 개정을 확인하고 저장하십시오.".to_owned()))
+                .when_some(error, |panel, message| panel.child(name_error(message))))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("object-name-apply", if self.applied { "적용한 이름 다시 확인" } else { "이름 변경" }, 51)
                     .track_focus(&self.apply_focus)

@@ -1,7 +1,7 @@
 //! @brief 작은 창 전환 경계와 선택 이동, 글자 확대 때의 입력 노출을 검사한다.
 
 use super::{SidePanel, compact_width, sidebar_width, stacked_width};
-use super::reveal::{FieldFrame, needs_reveal};
+use super::reveal::{FieldFrame, input_region, needs_reveal};
 use super::tabs::TabVisit;
 use gpui::{Bounds, point, px, size};
 
@@ -70,6 +70,7 @@ fn resizing_and_scaling_reveal_once_without_fighting_manual_scroll()
         viewport: size(px(1366.), px(900.)),
         text: px(16.),
         work_area: Bounds::new(point(px(0.), px(110.)), size(px(1366.), px(700.))),
+        feedback_height: None,
     };
     assert!(needs_reveal(None, frame, true));
     assert!(!needs_reveal(Some(frame), frame, true));
@@ -83,6 +84,36 @@ fn resizing_and_scaling_reveal_once_without_fighting_manual_scroll()
         assert!(needs_reveal(Some(frame), changed, true));
         assert!(!needs_reveal(Some(changed), changed, true));
     }
+}
+
+/// @brief F2 이름 교정 시 첫 오류와 줄 수 변화는 드러내고 같은 안내의 수동 스크롤은 유지한다.
+#[test]
+fn rename_feedback_is_revealed_with_the_focused_field_once_per_height()
+{
+    let field = Bounds::new(point(px(256.), px(834.)), size(px(339.), px(86.)));
+    let frame = FieldFrame
+    {
+        viewport: size(px(1060.), px(1040.)),
+        text: px(20.),
+        work_area: Bounds::new(point(px(210.), px(444.)), size(px(1038.), px(504.))),
+        feedback_height: None,
+    };
+    assert_eq!(input_region(&[]), None);
+    assert_eq!(input_region(&[field]), Some((field, None)));
+    let mut previous = frame;
+    for height in [107., 76., 45., 76., 107.]
+    {
+        let error = Bounds::new(point(px(256.), px(936.)), size(px(339.), px(height)));
+        let (region, feedback_height) = input_region(&[field, error]).unwrap();
+        assert_eq!(region.top(), field.top());
+        assert_eq!(region.bottom(), error.bottom());
+        assert!(region.bottom() > frame.work_area.bottom());
+        let next = FieldFrame { feedback_height, ..frame };
+        assert!(needs_reveal(Some(previous), next, true));
+        assert!(!needs_reveal(Some(next), next, true));
+        previous = next;
+    }
+    assert!(needs_reveal(Some(previous), frame, true));
 }
 
 /// @brief 배치 방향만 바뀌면 같은 탭을 유지하고 화면을 떠났다 돌아왔을 때는 이전 경로를 폐기한다.

@@ -13,6 +13,7 @@ pub(super) struct FieldFrame
     pub(super) viewport: Size<Pixels>,
     pub(super) text: Pixels,
     pub(super) work_area: Bounds<Pixels>,
+    pub(super) feedback_height: Option<Pixels>,
 }
 
 /// @brief 초점이 같은 동안 수동으로 움직인 도면을 입력 위치로 반복해서 되감지 않는다.
@@ -45,7 +46,7 @@ impl FocusedField
         }
     }
 
-    /// @brief 초점, 배율, 실제 보이는 영역의 변화만 한 번씩 처리한다.
+    /// @brief 초점, 배율, 실제 보이는 영역과 교정 안내 높이의 변화만 한 번씩 처리한다.
     fn changed(&self, focus: &FocusHandle, frame: FieldFrame) -> bool
     {
         let mut current = self.current.borrow_mut();
@@ -59,7 +60,15 @@ impl FocusedField
     }
 }
 
-/// @brief 원래 한 줄 입력을 그대로 두고 제목과 캐럿이 포함된 상자의 표시 위치만 보정한다.
+/// @brief 입력 바로 아래에 교정 안내가 있을 때만 간격과 안내 전체를 포함한다.
+pub(super) fn input_region(parts: &[Bounds<Pixels>]) -> Option<(Bounds<Pixels>, Option<Pixels>)>
+{
+    let field = *parts.first()?;
+    let feedback = parts.get(1);
+    Some((feedback.map_or(field, |alert| field.union(alert)), feedback.map(|alert| alert.size.height)))
+}
+
+/// @brief 입력과 교정 안내를 함께 보이게 하되 스크롤로 달라진 위치는 다시 맞추지 않는다.
 pub(in crate::workspace) fn tracked_input(field: &Entity<Note>, cx: &Context<Workspace>) -> Div
 {
     let workspace = cx.weak_entity();
@@ -70,7 +79,7 @@ pub(in crate::workspace) fn tracked_input(field: &Entity<Note>, cx: &Context<Wor
         {
             return;
         }
-        let (Some(workspace), Some(target)) = (workspace.upgrade(), bounds.first()) else
+        let (Some(workspace), Some((target, feedback_height))) = (workspace.upgrade(), input_region(&bounds)) else
         {
             return;
         };
@@ -80,10 +89,11 @@ pub(in crate::workspace) fn tracked_input(field: &Entity<Note>, cx: &Context<Wor
             viewport: window.viewport_size(),
             text: window.rem_size(),
             work_area: view.scroll.bounds(),
+            feedback_height,
         };
         if view.compact_design.fields.changed(&focus, frame)
         {
-            focus_reveal::reveal(&view.scroll, *target, window);
+            focus_reveal::reveal(&view.scroll, target, window);
         }
     })
 }
