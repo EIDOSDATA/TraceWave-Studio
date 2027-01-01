@@ -2,7 +2,7 @@
 
 use super::{Input, array, scroll_focus, status};
 use crate::result_view::source_button;
-use crate::workspace::{Workspace, section_title};
+use crate::workspace::{FocusTarget, Workspace, section_title};
 use gpui::{App, Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
@@ -24,6 +24,7 @@ struct Port
     anchor: ScrollAnchor,
     _scroll_focus: Subscription,
     plane: Input,
+    plane_focus: FocusTarget,
 }
 
 pub(super) struct CalibrationPorts(Vec<Port>);
@@ -57,7 +58,9 @@ impl CalibrationPorts
             let subscription = scroll_focus(&focus,&anchor,window,cx);
             let plane = Input::new(format!("measurement-calibration-plane-{index}"),format!("{label} 교정 기준면"),
                 initial,PORT_TAB,scroll,window,cx);
-            Port {id:id.clone(),label,source_plane,current_feed,design_feed,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
+            let plane_focus = FocusTarget::for_input(plane.handle(cx), window, cx);
+            Port {id:id.clone(),label,source_plane,current_feed,design_feed,selected:selected.contains(id),focus,anchor,
+                _scroll_focus:subscription,plane,plane_focus}
         }).collect();
         Self(ports)
     }
@@ -87,8 +90,8 @@ impl CalibrationPorts
         for (index,port) in self.0.iter().enumerate()
         {
             let action = if port.selected {"교정 포트에서 제외"} else {"교정 포트에 포함"};
-            panel = panel.child(div().id(format!("measurement-calibration-row-{index}")).flex().flex_col().gap_2()
-                .anchor_scroll(Some(port.anchor.clone()))
+            // 같은 포트의 세 기준면을 함께 드러낸다. 이름이 길어 한 화면을 넘으면 입력을 우선한다.
+            let row = div().min_w_0().flex().flex_col().gap_1()
                 .child(status(format!("measurement-source-plane-{index}"),
                     format!("{} · 자료 기준면 {}",port.label,port.source_plane.as_deref().unwrap_or("미정"))))
                 .child(status(format!("measurement-current-feed-{index}"),port.current_feed.clone()))
@@ -108,7 +111,9 @@ impl CalibrationPorts
                         });
                         cx.notify();
                     }))))
-                .child(port.plane.render()));
+                .child(port.plane.render());
+            panel = panel.child(div().id(format!("measurement-calibration-row-{index}")).pt_1()
+                .anchor_scroll(Some(port.anchor.clone())).child(port.plane_focus.track_trailing_preview(row)));
         }
         panel
     }

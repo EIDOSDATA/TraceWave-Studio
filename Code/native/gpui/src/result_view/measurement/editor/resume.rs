@@ -30,8 +30,8 @@ impl MeasurementView
         };
         let handle = match tab
         {
-            Tab::Import if draft.is_import() => &draft.resume_focus,
-            Tab::Measurement => &draft.review_focus,
+            Tab::Import if draft.is_import() => draft.resume_focus.handle(),
+            Tab::Measurement => draft.review_focus.clone(),
             _ => return,
         };
         if !handle.is_rendered(window)
@@ -43,7 +43,7 @@ impl MeasurementView
     /// @brief 가져오기 탭의 첫 키보드 이동 대상은 열려 있는 기록의 복귀 단추다.
     pub(in crate::result_view) fn resume_handle(&self) -> Option<FocusHandle>
     {
-        self.editor.as_ref().filter(|draft| draft.is_import()).map(|draft| draft.resume_focus.clone())
+        self.editor.as_ref().filter(|draft| draft.is_import()).map(|draft| draft.resume_focus.handle())
     }
 
     /// @brief 현재 선택된 다른 결과와 구분하여 편집을 시작한 원문과 미등록 상태를 보여 준다.
@@ -62,7 +62,7 @@ impl Draft
     {
         let visit = self.action_visit();
         let (state, label) = destination(self.review.as_ref(), self.needs_recheck());
-        let button = control("measurement-import-resume", label, 45).track_focus(&self.resume_focus);
+        let button = control("measurement-import-resume", label, 45).track_focus(&self.resume_focus.handle());
         let resume = trigger(button, cx, move |workspace, window, cx|
         {
             if let Some((view, _)) = workspace.visible_results()
@@ -70,16 +70,17 @@ impl Draft
                 && let Some(draft) = &view.measurement.editor
                 && draft.is_import()
                 && draft.action_visit() == visit
-                && draft.resume_focus.is_rendered(window)
+                && draft.resume_focus.handle().is_rendered(window)
             {
                 resume_import(workspace, window, cx);
             }
         });
-        div().min_w_0().flex().flex_col().gap_2()
+        // 교정 입력의 스크롤 위치를 이어받지 않고 상태와 파일명을 복귀 단추와 함께 드러낸다.
+        self.resume_focus.track_trailing_preview(div().min_w_0().flex().flex_col().gap_2()
             .child(status("measurement-resume-state", state.to_owned())
                 .p_2().bg(rgb(0xe7f1ff)).text_color(rgb(0x174982)))
             .child(status("measurement-resume-file", file))
-            .child(div().id(format!("resume-{}", visit.id())).flex().flex_wrap().child(resume))
+            .child(div().id(format!("resume-{}", visit.id())).flex().flex_wrap().child(resume)))
     }
 }
 
@@ -105,5 +106,18 @@ mod tests
     {
         let valid = Review {input: Value::Null, candidate: json!({"can_apply": true})};
         assert_eq!(destination(Some(&valid), false), ("검토 완료 · 등록 전", "가져오기 검토표로 돌아가기"));
+    }
+
+    /// @brief 교정 입력 수정 뒤에는 재검토할 원문으로, 재검토 뒤에는 미등록 검토표로 복귀한다.
+    #[test]
+    fn corrected_import_resumes_at_the_editor_until_checked()
+    {
+        let pending = ("재검토 필요 · 등록 보류", "시료와 교정 입력으로 돌아가기");
+        let ready = ("검토 완료 · 등록 전", "가져오기 검토표로 돌아가기");
+        let review = |valid| Review {input: Value::Null, candidate: json!({"can_apply":valid})};
+        assert_eq!(destination(Some(&review(true)), false), ready);
+        assert_eq!(destination(None, true), pending);
+        assert_eq!(destination(Some(&review(false)), false), pending);
+        assert_eq!(destination(Some(&review(true)), false), ready);
     }
 }

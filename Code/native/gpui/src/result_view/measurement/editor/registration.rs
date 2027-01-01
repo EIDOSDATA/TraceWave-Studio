@@ -40,7 +40,7 @@ impl Draft
         let visit = self.action_visit();
         let start = div().id(format!("summary-{}", visit.id())).accessibility_id("measurement-import-summary")
             .role(Role::Group).aria_label(title.clone()).track_focus(&self.registration_start.focus)
-            .anchor_scroll(Some(self.registration_start.anchor.clone())).p_2().bg(rgb(0xe7f1ff))
+            .p_2().bg(rgb(0xe7f1ff))
             .focus(|style| style.bg(rgb(0xd3e6ff))).child(title);
         let mut actions = div().id(format!("registration-{}", visit.id())).flex().flex_wrap().gap_2();
         for (index, (target, id, label)) in [
@@ -56,7 +56,9 @@ impl Draft
         }
         let total = candidate["descriptor"]["sample_count"].as_u64().unwrap_or_default();
         div().min_w_0().flex().flex_col().gap_2()
-            .child(start)
+            // 배율에 따른 반올림에도 제목의 위쪽 경계까지 노출한다.
+            .child(div().id("measurement-import-heading").pt_1()
+                .anchor_scroll(Some(self.registration_start.anchor.clone())).child(start))
             .child(div().flex().flex_col()
                 .child(status("measurement-import-reviewed",
                     format!("복소 자료 {total}개 표본과 측정 기록을 함께 등록합니다.")))

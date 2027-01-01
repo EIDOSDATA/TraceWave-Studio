@@ -103,6 +103,7 @@ impl Draft
             "입력 취소"
         };
         div().id(visit.id()).flex().flex_wrap().gap_2().anchor_scroll(Some(self.actions_anchor.clone()))
+            .when(self.is_import(), |actions| actions.pt_1())
             .child(visit.bind(control("measurement-review", review, 90).track_focus(&self.review_focus), cx, review_click))
             .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions|
             {
@@ -181,5 +182,23 @@ mod tests
         let reopened = ActionVisit {page: Uuid::new_v4(), ..reviewed};
         let ids = [initial, reviewed, edited, repeated, failed, reopened].map(ActionVisit::id);
         assert_eq!(std::collections::HashSet::from(ids).len(), 6);
+    }
+
+    /// @brief 같은 자료와 포트를 유지해도 교정면을 바꾸면 이전 등록 후보를 쓸 수 없다.
+    #[test]
+    fn changing_only_the_imported_calibration_plane_requires_another_review()
+    {
+        let plane = "calibration.reference_planes";
+        let input = json!({"operation":"import_record","parameters":{"changes":{"values":{
+            (plane):{"value":[{"port_id":Uuid::from_u128(110),"reference_plane":"동축 지그에서 2 mm"}]}
+        }}}});
+        let review = Review { input: input.clone(), candidate: json!({"can_apply":true}) };
+        let mut updated = input.clone();
+        updated["parameters"]["changes"]["values"][plane]["value"][0]["reference_plane"] = json!("시료 접점에서 1 mm");
+        assert!(needs_review(&review, Some(&updated)));
+        assert!(!needs_review(&review, Some(&input)));
+        let checked = Review { input: updated.clone(), candidate: json!({"can_apply":true}) };
+        assert!(!needs_review(&checked, Some(&updated)));
+        assert!(needs_review(&checked, Some(&input)));
     }
 }
