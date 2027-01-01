@@ -104,7 +104,7 @@ impl JobView
                 Source::Cad(_) => ("job-open-cad-result", "CAD 형상 열기"),
                 Source::Output(_) => ("job-open-output-record", "출력 기록 열기"),
             };
-            let open = command(control(button, name, 47), Some(id), cx, move |workspace, window, cx|
+            let open = command(self.detail_button(button, name, 47), Some(id), cx, move |workspace, window, cx|
             {
                 workspace.open_job_source(id, source, window, cx);
             });
@@ -119,7 +119,8 @@ impl JobView
             });
             actions = actions.child(self.cancel_focus.track(cancel));
         }
-        let back = command(control("job-back-row", "선택한 행으로", 208), Some(id), cx, move |workspace, window, cx|
+        let button = self.detail_button("job-back-row", "선택한 행으로", 208);
+        let back = command(button, Some(id), cx, move |workspace, window, cx|
         {
             workspace.focus_job_row(id, window, cx);
         });
@@ -127,10 +128,16 @@ impl JobView
             .child(self.back_focus.track(back))
     }
 
+    /// @brief 같은 작업을 다시 선택하거나 조회하면 이전 상세의 접근성 요청을 새 단추로 전달하지 않는다.
+    fn detail_button(&self, key: &'static str, name: &'static str, order: isize) -> Stateful<Div>
+    {
+        named_control(format!("{key}-{}", self.cancel_generation), name, order).accessibility_id(key)
+    }
+
     /// @brief 상태를 다시 읽는 명령은 취소 접수 뒤에도 같은 초점 대상을 유지한다.
     fn query_button(&self, id: Uuid, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        command(control("job-refresh-state", "현재 상태 조회", 48), Some(id), cx,
+        command(self.detail_button("job-refresh-state", "현재 상태 조회", 48), Some(id), cx,
             move |workspace, window, cx| workspace.refresh_job_from_list(id, window, cx))
     }
 
@@ -144,7 +151,7 @@ impl JobView
             return div().child(count);
         }
         let expanded = self.artifacts_open == Some(id);
-        let toggle = control("job-artifacts-toggle", "산출물과 해시", 207).aria_expanded(expanded);
+        let toggle = self.detail_button("job-artifacts-toggle", "산출물과 해시", 207).aria_expanded(expanded);
         let button = command(toggle, Some(id), cx, move |workspace, window, cx|
         {
             if let Some(view) = workspace.jobs.as_mut()
