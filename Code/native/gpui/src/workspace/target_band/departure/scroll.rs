@@ -32,7 +32,7 @@ impl PendingTargetInput
             })
             .id(format!("target-review-body-{}", self.token)).accessibility_id("target-review-body")
             .role(Role::Group).aria_label("입력 검토 내용")
-            .w_full().min_h_0().flex().flex_col().gap_3()
+            .w_full().min_h_0().flex().flex_col().gap_2()
             .overflow_y_scroll().track_scroll(&self.body_scroll)
     }
 

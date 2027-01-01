@@ -33,8 +33,18 @@ pub(in crate::workspace) fn comparison_table(prefix: &str, title: &str,
                 .p_2().flex_none().w_full().min_w_0().grid().grid_cols(3).gap_2().border_b_1().border_color(rgb(0xd5deea))
                 .children(cells.into_iter().enumerate().map(|(column, (key, text))|
                 {
-                    label(format!("{name}-{key}"), text.to_owned()).role(Role::Cell).aria_column_index(column)
-                        .aria_label(text.to_owned()).min_w_0()
+                    let id = format!("{name}-{key}");
+                    let cell = if column == 2 && name == "변경 사유" && let Some(words) = reason_words(text)
+                    {
+                        div().id(id.clone()).accessibility_id(id).aria_value(text.to_owned())
+                            .text_sm().text_color(rgb(0x425970)).flex().flex_wrap().gap_x_1()
+                            .children(words.into_iter().map(|word| div().max_w_full().flex_none().child(word.to_owned())))
+                    }
+                    else
+                    {
+                        label(id, text.to_owned())
+                    };
+                    cell.role(Role::Cell).aria_column_index(column).aria_label(text.to_owned()).min_w_0()
                 }))
         }))
 }
@@ -49,5 +59,26 @@ fn visible(value: &str) -> &str
     else
     {
         value
+    }
+}
+
+/// @brief 일반 문장만 어절 사이에서 줄을 바꾼다. 입력자가 둔 공백과 개행은 원문 그대로 표시한다.
+fn reason_words(text: &str) -> Option<Vec<&str>>
+{
+    let words = text.split_whitespace().collect::<Vec<_>>();
+    (words.len() > 1 && words.join(" ") == text).then_some(words)
+}
+
+/// @brief 저장 재시도 사유를 어절 안에서 자르지 않고 공백과 개행이 있는 입력을 축약하지 않는다.
+#[test]
+fn review_reason_preserves_words_and_literal_spacing()
+{
+    let reason = "시작 단위만 변경 · 기준 주파수 정밀도와 저장 재시도 검수";
+    let words = reason_words(reason).unwrap();
+    assert!(words.contains(&"재시도"));
+    assert_eq!(words.join(" "), reason);
+    for raw in [" 검토", "변경  사유", "직접\n입력", "두\t칸", "유지 "]
+    {
+        assert!(reason_words(raw).is_none());
     }
 }

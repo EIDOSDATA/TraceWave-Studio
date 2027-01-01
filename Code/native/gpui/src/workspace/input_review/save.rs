@@ -16,7 +16,7 @@ pub(in crate::workspace) fn save_advice(error: &Error, saved: bool) -> Option<&'
     if cause.kind() == std::io::ErrorKind::PermissionDenied
         || cfg!(windows) && matches!(cause.raw_os_error(), Some(32 | 33))
     {
-        Some("개정을 저장하지 못했습니다. 다른 프로그램의 파일 사용과 폴더 쓰기 권한을 확인한 뒤 다시 저장하세요.")
+        Some("저장 실패 · 파일 사용 여부와 폴더 쓰기 권한을 확인한 뒤 다시 저장하세요.")
     }
     else
     {
@@ -29,7 +29,11 @@ pub(in crate::workspace) fn save_advice(error: &Error, saved: bool) -> Option<&'
 fn blocked_save_and_refresh_have_separate_guidance()
 {
     let error = Error::Io(std::io::ErrorKind::PermissionDenied.into());
-    assert!(save_advice(&error, false).unwrap().contains("쓰기 권한"));
+    let advice = save_advice(&error, false).unwrap();
+    for hint in ["저장 실패", "파일 사용 여부", "쓰기 권한", "다시 저장"]
+    {
+        assert!(advice.contains(hint));
+    }
     assert!(save_advice(&error, true).unwrap().contains("개정은 저장"));
     assert!(save_advice(&Error::Conflict("다른 개정"), false).is_none());
 }

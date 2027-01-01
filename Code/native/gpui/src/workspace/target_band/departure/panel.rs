@@ -47,16 +47,16 @@ impl PendingTargetInput
         }
         else if self.applied_revision.is_some() && self.error.is_none()
         {
-            "변경을 적용했지만 아직 저장하지 않았습니다. 저장 후 닫기를 누르면 이 개정이 저장됩니다."
+            "미저장 개정입니다. ‘저장 후 닫기’로 이 개정을 저장하세요."
         }
         else
         {
-            "이미 적용한 명령은 반복하지 않습니다. 남은 저장 또는 화면 갱신만 다시 확인합니다."
+            "적용을 반복하지 않고 저장 또는 화면 갱신만 다시 시도합니다."
         };
         div().id("target-review-card").accessibility_id("target-review-card").role(Role::Group)
             .aria_label(title).w_full().min_w_0().max_w(rems(54.)).max_h(gpui::relative(1.)).min_h_0()
             .flex().flex_col().gap_3()
-            .p_4().border_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff)).text_color(rgb(0x20344c)).text_sm()
+            .px_4().py_3().border_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff)).text_color(rgb(0x20344c)).text_sm()
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape"
@@ -92,10 +92,10 @@ impl PendingTargetInput
                     let notice = div().id("target-review-error").accessibility_id("target-review-error")
                         .role(Role::Alert).aria_label(accessible).flex_none()
                         .border_l_2().border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e))
-                        .p_2().child(message.to_owned());
+                        .px_2().py_1().child(message.to_owned());
                     view.child(crate::tool_icons::hint(notice, "입력 확인", error, None))
                 })
-                .child(div().flex_none().flex().flex_wrap().items_center().gap_2()
+                .child(div().flex_none().flex().flex_wrap().items_center().gap_1()
                     .child(label("target-review-editor", self.title.clone()).text_color(rgb(0x20344c)).font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(label("target-review-action", self.route.clone().unwrap_or_else(|| self.action.description()))))
                 .when_some(self.removal.as_ref(), |view, target|

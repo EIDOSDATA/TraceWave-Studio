@@ -105,6 +105,20 @@ mod tests
         assert_eq!(removal_label(&fields, None), None);
     }
 
+    /// @brief 시작의 단위만 바꾸고 기준을 교정할 때 입력한 끝자리와 교정 위치를 함께 유지한다.
+    #[test]
+    fn frequency_review_preserves_precision_and_correction_target()
+    {
+        for reference in ["4321.5000", "2400.2500"]
+        {
+            let rows = [(Some("2"), "2", true), (Some("4000000000.0"), "4000000000.0", false),
+                (Some(reference), "2500", true)];
+            assert_eq!(frequency_index(rows), Some(2));
+            assert_eq!(shown_quantity(reference, "MHz"), format!("{reference} MHz"));
+            assert_eq!(shown_quantity("2", "GHz"), "2 GHz");
+        }
+    }
+
     /// @brief 종료값 삭제와 기준값 수정, 단위만 변경한 행, 조합 중인 입력을 구분한다.
     #[test]
     fn review_returns_to_the_edited_frequency()
