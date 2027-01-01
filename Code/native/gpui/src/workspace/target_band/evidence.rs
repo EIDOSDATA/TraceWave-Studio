@@ -76,9 +76,26 @@ impl TargetBandView
         };
         let fields = &band["selection"]["fields"];
         let focus = focus::Controls::new(rows(&band["items"]).len(), sources::links(fields).len(), window, cx);
+        let generation = Uuid::new_v4();
+        if pair.as_ref().is_ok_and(|changes| changes.iter().any(|change| change.sample))
+            && let Some(index) = rows(&band["items"]).iter().position(|item| uuid(&item["id"]) == Some(target))
+        {
+            // 저장 직후와 새로 연 이력에서 한 번만 적용한다. 이미 다른 목표·개정으로 이동하면 따라가지 않는다.
+            cx.on_next_frame(window, move |workspace, window, cx|
+            {
+                if let Some(view) = workspace.target_band.as_ref().and_then(|band| band.evidence.as_ref())
+                    && view.generation == generation && view.head == workspace.project.head()
+                    && view.saved == workspace.project.saved_revision()
+                    && view.focus.targets[index].handle().is_rendered(window)
+                {
+                    view.focus.targets[index].focus_after_layout(&workspace.scroll, window, cx);
+                    cx.notify();
+                }
+            });
+        }
         self.evidence = Some(Evidence
         {
-            generation: Uuid::new_v4(), target, saved, head, report, pair, change: 0, sample_page: 0, focus,
+            generation, target, saved, head, report, pair, change: 0, sample_page: 0, focus,
             result: results::Selection::open(project, target, saved),
         });
     }
@@ -95,16 +112,16 @@ impl TargetBandView
             return panel.child(label("target-history-no-selection", "저장한 목표를 선택하십시오.".to_owned()));
         };
         let fields = &band["selection"]["fields"];
+        let (targets, active) = self.choices(view, band, cx);
         let center = match &view.report
         {
             Err(error) => div().child(alert("target-history-error", error)),
             Ok(report) => view.summary(report, fields)
                 .child(self.source_panel(view, fields, cx))
-                .child(view.history(report, cx)),
+                .child(view.history(report, active, cx)),
         };
         let horizontal = width >= px(860.);
         let triple = width >= px(1350.);
-        let targets = self.choices(view, band, cx);
         let results = view.results(cx);
         let main = div().min_w_0().flex().flex_col().gap_2()
             .when(horizontal, |panel| panel.flex_1())

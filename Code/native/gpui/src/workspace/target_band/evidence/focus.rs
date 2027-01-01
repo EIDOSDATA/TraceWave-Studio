@@ -40,8 +40,14 @@ impl Controls
 /// @brief 한쪽 끝에서 이동 단추가 사라질 때 반대쪽으로 초점을 넘긴다.
 pub(super) fn step_focus(pair: &[FocusTarget; 2], next: bool, position: usize, count: usize) -> FocusHandle
 {
+    step_target(pair, next, position, count).handle()
+}
+
+/// @brief 같은 방향의 단추에 초점이 머무는 중간 쪽에서도 새 변경의 시작 위치를 찾는다.
+pub(super) fn step_target(pair: &[FocusTarget; 2], next: bool, position: usize, count: usize) -> &FocusTarget
+{
     let forward = position == 0 || (next && position + 1 < count);
-    pair[usize::from(forward)].handle()
+    &pair[usize::from(forward)]
 }
 
 /// @brief 포인터와 화면 읽기 도구의 실행에서 동일한 개정 보호와 초점을 사용한다.

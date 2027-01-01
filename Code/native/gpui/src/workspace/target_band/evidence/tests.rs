@@ -140,6 +140,7 @@ fn a_late_sample_change_keeps_its_index_and_status()
     let changes = compare::differences(Some(&before), Some(&after));
     let rows = records::comparison_rows(&changes, 0);
     assert_eq!(rows[0].0, "target-history-diff-sampling");
+    assert_eq!(rows[0].1[0], "주파수 변경");
     assert_eq!(rows[0].1[1], "6번 · 2412 MHz · 출처 기본값");
     assert_eq!(rows[0].1[2], "6번 · 2413 MHz · 사용자 입력");
     assert_eq!(changes.iter().filter(|change| change.changed).count(), 1);
@@ -173,10 +174,39 @@ fn sample_unit_and_reference_changes_are_visible()
     samples[1]["source_refs"] = json!(["기존","추가"]);
     let changes = compare::differences(Some(&original), Some(&edited));
     let rows = records::comparison_rows(&changes, 0);
+    assert_eq!(rows[0].1[0], "표시 단위만 변경");
+    assert_eq!(rows[1].1[0], "표본");
     assert!(rows[0].1[1].contains("2402 MHz"));
     assert!(rows[0].1[2].contains("2.402 GHz"));
     assert!(rows[1].1[1].ends_with("출처 2번 · 없음"));
     assert!(rows[1].1[2].ends_with("출처 2번 · 추가"));
+}
+
+/// @brief 표본 두 번째 쪽도 원래 순번과 상태를 보존하며 같은 SI 값의 단위 편집을 구별한다.
+#[test]
+fn unit_only_change_requires_the_same_sample_value_status_and_source_on_each_page()
+{
+    let original = explicit(&[2402, 2404, 2406, 2408, 2410, 2412]);
+    let mut edited = original.clone();
+    for sample in edited["band"]["sampling"]["frequencies"].as_array_mut().unwrap()
+    {
+        sample["display_unit"] = json!("kHz");
+    }
+    let last = |edited: &Value|
+    {
+        let changes = compare::differences(Some(&original), Some(edited));
+        records::comparison_rows(&changes, 1).remove(0)
+    };
+    let (id, row) = last(&edited);
+    assert_eq!(id, "target-history-diff-sampling");
+    assert_eq!(row, ["표시 단위만 변경", "6번 · 2412 MHz · 출처 기본값", "6번 · 2412000 kHz · 출처 기본값", "변경"]);
+    edited["band"]["sampling"]["frequencies"][5]["status"] = json!("user_entered");
+    assert_eq!(last(&edited).1[0], "표본");
+    edited["band"]["sampling"]["frequencies"][5]["status"] = json!("source_default");
+    edited["band"]["sampling"]["frequencies"][5]["source_refs"] = json!(["다른 근거"]);
+    assert_eq!(last(&edited).1[0], "표본");
+    edited["band"]["sampling"]["frequencies"][5]["value_si"] = json!(2413000000_u64);
+    assert_eq!(last(&edited).1[0], "주파수 변경");
 }
 
 /// @brief 최대 표본의 마지막 쪽까지 원래 순번을 유지하고 각 쪽에 일반 입력도 함께 둔다.

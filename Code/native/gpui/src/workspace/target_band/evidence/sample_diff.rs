@@ -38,6 +38,27 @@ fn description(index: usize, point: &Value, other: Option<&Value>) -> String
     label
 }
 
+/// @brief 수치가 같아도 출처나 입력 상태까지 달라진 경우에 단위만 변경했다고 표시하지 않는다.
+fn sample_title(left: &Value, right: &Value) -> &'static str
+{
+    let (Some(a), Some(b)) = (left["value_si"].as_f64(), right["value_si"].as_f64()) else
+    {
+        return "표본";
+    };
+    if a != b
+    {
+        return "주파수 변경";
+    }
+    if left["display_unit"].is_string() && right["display_unit"].is_string()
+        && left["display_unit"] != right["display_unit"]
+        && left["source_refs"] == right["source_refs"] && left["status"] == right["status"]
+        && left["dimension"] == right["dimension"]
+    {
+        return "표시 단위만 변경";
+    }
+    "표본"
+}
+
 /// @brief 두 주파수 사이에서 맞은편 값이 없는 항목은 추가 또는 삭제로 구별한다.
 fn change(before: Option<(usize, &Value)>, after: Option<(usize, &Value)>) -> Difference
 {
@@ -45,7 +66,7 @@ fn change(before: Option<(usize, &Value)>, after: Option<(usize, &Value)>) -> Di
     {
         (None, _) => "표본 추가",
         (_, None) => "표본 삭제",
-        _ => "표본",
+        (Some((_,left)), Some((_,right))) => sample_title(left, right),
     };
     let cell = |item: Option<(usize, &Value)>, other: Option<(usize, &Value)>|
     {

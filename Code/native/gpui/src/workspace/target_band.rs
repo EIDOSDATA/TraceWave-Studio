@@ -57,6 +57,7 @@ pub(super) struct TargetBandView
     next: FocusHandle,
     edit_focus: FocusHandle,
     samples_focus: FocusHandle,
+    samples_reveal: Option<crate::workspace::FocusTarget>,
     rename_focus: FocusHandle,
     remove_focus: FocusHandle,
     criteria_focus: FocusHandle,
@@ -91,6 +92,7 @@ impl TargetBandView
             evidence: None,
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
+            samples_reveal: None,
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
             criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true), criteria_reveal: None,
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
@@ -280,8 +282,15 @@ impl TargetBandView
             .when(selected, |row| row
                 .child(control("target-band-edit", "대역 값과 단위 편집", 103).track_focus(&self.edit_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Frequencies, window, cx))))
-                .child(control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Samples, window, cx))))
+                .child({
+                    let edit = control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Samples, window, cx)));
+                    match &self.samples_reveal
+                    {
+                        Some(target) => target.track_input(edit),
+                        None => div().child(edit),
+                    }
+                })
                 .child(control("target-band-rename", "이름 변경", 105).track_focus(&self.rename_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Rename, window, cx))))
                 .child(control("target-band-remove", "목표 삭제", 106).track_focus(&self.remove_focus)

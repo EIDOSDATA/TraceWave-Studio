@@ -3,7 +3,7 @@
 use super::{
     Evidence, Uuid, Value, Workspace, alert, compare, control, focus, json, label, named_control, rows, table_with_spans, text,
 };
-use gpui::{Context, Div, div, prelude::*, rgb};
+use gpui::{Context, Div, div, prelude::*, px, rgb};
 
 /// @brief 행 수와 문맥, 개정과 대상이 일치하지 않으면 잘못된 이름·사유를 붙이지 않는다.
 pub(super) fn matches_target(report: &Value, target: Uuid, saved: Uuid, head: Uuid) -> bool
@@ -37,18 +37,19 @@ fn history_row(index: usize, row: &Value, context: &Value) -> (String, Vec<Strin
 impl Evidence
 {
     /// @brief 최초 채택, 이전 사용자 변경과 최신 변경을 같은 목표 안에서 이동한다.
-    pub(super) fn history(&self, report: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn history(&self, report: &Value, active: Option<Div>, cx: &mut Context<Workspace>) -> Div
     {
         let rows = rows(&report["history"]);
         let count = report["history_total"].as_u64().unwrap_or_default();
-        let mut panel = div().min_w_0().flex().flex_col().gap_2()
+        let mut panel = div().min_w_0().flex().flex_col().gap(px(3.))
             .child(label("target-history-scope", "현재 적용 이력 · 읽기 전용 · 이전 개정 보존".to_owned()));
         if rows.is_empty()
         {
             return panel.child(label("target-history-empty", "기록된 목표 편집이 없습니다.".to_owned()));
         }
         let context = &report["history_context"][self.change];
-        let mut steps = div().flex().flex_wrap().items_center().gap_2()
+        let mut steps = div().flex().flex_wrap().items_center().gap_1()
+            .when_some(active, |line, target| line.child(target))
             .child(label("target-history-count", format!("최근 {}건 · 총 {count}건", rows.len())))
             .child(label("target-history-change-index", format!("{}번 선택", self.change + 1)));
         for (slot, id, title, position) in [
@@ -69,9 +70,11 @@ impl Evidence
                 view.generation = Uuid::new_v4();
                 view.change = position;
                 view.sample_page = 0;
-                Some(focus::step_focus(&view.focus.changes, slot == 1, position, count))
+                let next = focus::step_target(&view.focus.changes, slot == 1, position, count);
+                next.reveal_after_layout(&workspace.scroll);
+                Some(next.handle())
             });
-            steps = steps.child(self.focus.changes[slot].track(button));
+            steps = steps.child(self.focus.changes[slot].track_section(button));
         }
         let table = rows.iter().enumerate().map(|(index, row)|
         {
@@ -135,8 +138,7 @@ impl Evidence
         let start = self.sample_page * PAGE_SIZE;
         let first = samples.nth(start)?;
         let summary = format!("{} · {} → {}", first.title, first.before, first.after);
-        let mut panel = div().min_w_0().flex().flex_col().gap_1()
-            .child(label("target-history-sample-change", summary).p_1().bg(rgb(0xe6f2ec)));
+        let mut panel = div().min_w_0().flex().flex_col().gap_1();
         if total > 1
         {
             let last = total.min(start + PAGE_SIZE);
@@ -177,12 +179,14 @@ impl Evidence
                     }
                     view.generation = Uuid::new_v4();
                     view.sample_page = target;
-                    Some(focus::step_focus(&view.focus.sample_pages, slot == 1, target, pages))
+                    let next = focus::step_target(&view.focus.sample_pages, slot == 1, target, pages);
+                    next.reveal_after_layout(&workspace.scroll);
+                    Some(next.handle())
                 });
-                steps = steps.child(self.focus.sample_pages[slot].track(button));
+                steps = steps.child(self.focus.sample_pages[slot].track_section(button));
             }
             panel = panel.child(steps);
         }
-        Some(panel)
+        Some(panel.child(label("target-history-sample-change", summary).p_1().bg(rgb(0xe6f2ec))))
     }
 }

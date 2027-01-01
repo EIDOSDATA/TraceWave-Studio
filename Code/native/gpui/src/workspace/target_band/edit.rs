@@ -430,7 +430,9 @@ impl Workspace
                 let maximum = report["limits"]["max_samples_per_target"].as_u64().unwrap_or_default() as usize;
                 let samples = SampleDraft::new(fields, maximum, self.scroll.clone(), window, cx);
                 samples.focus(window, cx);
-                (BandFields::Samples(samples), band.samples_focus.clone())
+                let button = band.samples_focus.clone();
+                band.samples_reveal.get_or_insert_with(|| crate::workspace::FocusTarget::for_input(button.clone(), window, cx));
+                (BandFields::Samples(samples), button)
             }
             BandEdit::Criteria =>
             {
