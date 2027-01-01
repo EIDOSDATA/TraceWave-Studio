@@ -80,6 +80,27 @@ fn changed_scope_routes_invalid_reason_to_its_own_field()
     assert!(input.needs_reason(&original));
 }
 
+/// @brief 소수점 오류와 영 두께는 각각 교정이 필요하고, 비어 있는 명목값은 미정으로 검토할 수 있다.
+#[test]
+fn malformed_zero_and_unknown_nominal_values_are_distinct()
+{
+    let (_folder, _design, project) = blank();
+    let source = Source::open(&project).unwrap();
+    let fields = |nominal: &str| Fields
+    {
+        nominal: nominal.to_owned(),
+        scope: if source.fields.scope == "base" { "with_surfaces" } else { "base" }.to_owned(),
+        reason: "기본 적층 범위 확인".to_owned(),
+    };
+    assert!(matches!(source.review(&project, fields("1.2.3")), Err(tracewave_core::Error::Unit(_))));
+    assert!(matches!(source.review(&project, fields("0.0000")), Err(tracewave_core::Error::Schema(_))));
+    let missing = source.review(&project, fields("")).unwrap();
+    assert!(Fields::read(&missing.report).unwrap().nominal.is_empty());
+    assert!(missing.report["stack_review"]["nominal_difference_si"].is_null());
+    assert_eq!(project.head(), source.revision);
+    assert_eq!(project.history_status().undo_count, 0);
+}
+
 /// @brief 검토 이후 값 또는 사유가 바뀌면 코어에 적용하지 않는다.
 #[test]
 fn stale_review_and_invalid_thickness_leave_project_unchanged()

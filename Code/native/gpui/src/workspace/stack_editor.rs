@@ -1,9 +1,9 @@
 //! @brief 기본 적층의 단면 검토, 명시적 적용 및 저장을 작업 영역에 연결한다.
 
-use super::{Pane, Workspace, control, scroll_focus};
-use crate::note::Note;
+use super::{Pane, Workspace, control};
+use crate::{note::Note, scroll_target::Target};
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, SharedString, Stateful,
+    App, Context, Div, Entity, FocusHandle, ScrollHandle, SharedString, Stateful,
     Subscription, Window, prelude::*,
 };
 use model::{Fields, Review, Source};
@@ -47,8 +47,9 @@ pub(super) struct StackEditor
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
     selection: selection::Selection,
-    input_anchor: ScrollAnchor,
-    reason_anchor: ScrollAnchor,
+    nominal_target: Target,
+    scope_targets: [Target; view::SCOPES.len()],
+    reason_target: Target,
     _observers: Vec<Subscription>,
 }
 
@@ -82,10 +83,15 @@ impl StackEditor
         let scope = source.fields.scope.clone();
         let scroll = ScrollHandle::new();
         let selection = selection::Selection::new(&source, window, cx);
-        let input_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let reason_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let nominal_target = Target::new(nominal.read(cx).focus.clone(), window, cx);
+        let reason_target = Target::new(reason.read(cx).focus.clone(), window, cx);
+        let scope_targets = std::array::from_fn(|index|
+        {
+            let focus = cx.focus_handle().tab_index(2 + index as isize).tab_stop(true);
+            Target::new(focus, window, cx)
+        });
         let mut observers = Vec::new();
-        for (note, anchor) in [(&nominal, &input_anchor), (&reason, &reason_anchor)]
+        for note in [&nominal, &reason]
         {
             observers.push(cx.observe(note, |workspace, _, cx|
             {
@@ -94,7 +100,6 @@ impl StackEditor
                     editor.invalidate_review(cx);
                 }
             }));
-            observers.push(scroll_focus(&note.read(cx).focus.clone(), anchor, window, cx));
         }
         nominal.read(cx).focus.clone().focus(window, cx);
         Self
@@ -114,8 +119,9 @@ impl StackEditor
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
             selection,
-            input_anchor,
-            reason_anchor,
+            nominal_target,
+            scope_targets,
+            reason_target,
             _observers: observers,
         }
     }
@@ -184,7 +190,8 @@ impl StackEditor
         }
         self.resume_focus = window.focused(cx).filter(|focus|
         {
-            focus == &self.reason.read(cx).focus || self.selection.owns(focus)
+            focus == &self.reason_target.focus || self.selection.owns(focus)
+                || self.scope_targets.iter().any(|target| focus == &target.focus)
         });
         self.departure = Some((action, Uuid::new_v4()));
         self.stay_focus.focus(window, cx);
@@ -255,7 +262,7 @@ impl Workspace
             }
             Err(error) =>
             {
-                if matches!(error, Error::Schema(_)) && let Ok(fields) = editor.fields(cx)
+                if matches!(error, Error::Schema(_) | Error::Unit(_)) && let Ok(fields) = editor.fields(cx)
                 {
                     let input = if fields.needs_reason(&editor.source.fields) { &editor.reason } else { &editor.nominal };
                     input.read(cx).focus.clone().focus(window, cx);

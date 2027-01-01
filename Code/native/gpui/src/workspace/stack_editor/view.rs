@@ -6,7 +6,7 @@ use super::{Departure, StackEditor, Workspace, control, section, table};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 
-const SCOPES: [(&str, &str, &str); 3] = [
+pub(super) const SCOPES: [(&str, &str, &str); 3] = [
     ("", "미정", "stack-scope-unknown"),
     ("base", "기본 적층", "stack-scope-base"),
     ("with_surfaces", "표면층 포함", "stack-scope-with-surfaces"),
@@ -86,7 +86,7 @@ impl StackEditor
     /// @brief 명목 두께와 변경 사유는 조합을 지원하는 공용 입력기로 받는다.
     fn inputs(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let mut inputs = area().id("stack-inputs").anchor_scroll(Some(self.input_anchor.clone()))
+        let mut inputs = area().id("stack-inputs")
             .child(section_title("기본 적층"))
             .child(label("stack-original", format!("저장값  {}", description(&self.source.fields))));
         if self.applied.is_none()
@@ -94,7 +94,8 @@ impl StackEditor
             let scopes = SCOPES.into_iter().enumerate().map(|(index, (value, title, id))|
             {
                 let selected = self.scope == value;
-                control(id, title, 2 + index as isize).role(Role::RadioButton)
+                let target = &self.scope_targets[index];
+                let button = control(id, title, 2 + index as isize).track_focus(&target.focus).role(Role::RadioButton)
                     .aria_selected(selected).aria_toggled(selected.into())
                     .when(selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
                     .on_click(cx.listener(move |workspace, _, _, cx|
@@ -104,15 +105,15 @@ impl StackEditor
                             editor.scope = value.to_owned();
                             editor.invalidate_review(cx);
                         }
-                    }))
+                    }));
+                target.track(&self.scroll, button).flex_none()
             });
-            inputs = inputs.child(self.nominal.clone())
+            inputs = inputs.child(self.nominal_target.track(&self.scroll, self.nominal.clone()).w_full())
                 .child(label("stack-nominal-help", "미정으로 두려면 두께를 비우십시오.".to_owned()))
                 .child(label("stack-scope-label", "총두께 범위".to_owned()))
                 .child(div().id("stack-scopes").role(Role::Group).aria_label("총두께 범위")
                     .flex().flex_wrap().gap_1().children(scopes))
-                .child(div().id("stack-reason-row").anchor_scroll(Some(self.reason_anchor.clone()))
-                    .w_full().child(self.reason.clone()));
+                .child(self.reason_target.track(&self.scroll, self.reason.clone()).w_full());
         }
         if let Some(review) = &self.review
         {
