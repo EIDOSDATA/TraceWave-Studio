@@ -63,8 +63,7 @@ impl SurfaceEditor
             _ => "미적용 입력 · 표시와 출력, 해석 포함 범위를 따로 확인하십시오.".to_owned(),
         };
         dialog.child(div().w_full().flex().flex_wrap().items_center().gap_2()
-            .child(div().id("surface-title").accessibility_id("surface-title").role(Role::Heading)
-                .aria_level(1).aria_label("표면층과 개구").text_size(gpui::rems(1.5)).child("표면층과 개구"))
+            .child(crate::heading("surface-title", "표면층과 개구".into()))
             .child(label("surface-project", format!("{} · 저장 개정 {}", self.title, self.source.revision))
                 .min_w_0().max_w_full()))
             .when_some(notice, |dialog, notice| dialog.child(notice))

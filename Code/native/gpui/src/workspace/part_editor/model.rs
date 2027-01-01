@@ -33,7 +33,7 @@ pub(super) struct Source
 pub(super) struct Review
 {
     revision: Uuid,
-    command: Uuid,
+    pub(super) command: Uuid,
     request: Value,
     pub fields: Fields,
     pub report: Value,
@@ -72,6 +72,16 @@ pub(super) fn em_status(report: &Value) -> &'static str
 
 impl Fields
 {
+    /// @brief 코어가 거절한 배치 입력에서 빈칸과 미정 기호를 제외하고 첫 오류를 가리킨다.
+    pub(super) fn invalid_pose(&self) -> Option<usize>
+    {
+        self.pose.iter().position(|raw|
+        {
+            let trimmed = raw.trim();
+            !trimmed.is_empty() && raw != "-" && !trimmed.parse::<f64>().is_ok_and(f64::is_finite)
+        })
+    }
+
     /// @brief 필드가 누락되면 0 또는 꺼짐으로 표시하지 않고 조회를 중단한다.
     pub(super) fn read(report: &Value) -> Result<Self>
     {

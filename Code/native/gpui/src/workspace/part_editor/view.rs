@@ -31,9 +31,9 @@ impl PartEditor
             .accessibility_id("part-editor").role(Role::Dialog)
             .aria_label("외부 물체와 봉인 STEP").flex_1().min_h_0().w_full().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::part_key));
-        if let Some(action) = self.departure
+        if let Some(decision) = self.departure
         {
-            return dialog.child(self.confirmation(action, cx));
+            return dialog.child(self.confirmation(decision, cx));
         }
         if let Some(import) = &self.import
         {
@@ -75,14 +75,16 @@ impl PartEditor
         };
         dialog.child(self.heading())
             .child(label("part-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
-            .child(div().id("part-scroll").flex_1().min_h_0().w_full().pr_2().overflow_y_scroll()
+            .child(div().id("part-scroll").accessibility_id("part-scroll").role(Role::Group)
+                .aria_label("외부 물체 배치와 봉인 STEP").flex_1().min_h_0().w_full().pr_2().overflow_y_scroll()
                 .track_scroll(&self.scroll).child(content))
             .child(div().id("part-status").accessibility_id("part-status").role(Role::Status)
                 .aria_label(status.clone()).text_sm().child(status))
             .when_some(self.error.as_ref(), |panel, error| panel.child(div().id("part-error")
                 .accessibility_id("part-error").role(Role::Alert).aria_label(error.clone())
                 .text_color(rgb(0x942b1b)).child(error.clone())))
-            .child(self.actions(cx))
+            .child(div().id(format!("part-actions-{}", self.review.as_ref().map_or(uuid::Uuid::nil(), |r| r.command)))
+                .w_full().flex_none().child(self.actions(cx)))
     }
 
     /// @brief 검토 단계에서 입력으로 돌아가면 기존 명령을 폐기한다.
@@ -94,14 +96,24 @@ impl PartEditor
             bar = bar.child(control("part-save", "외부 물체 개정 저장", 30).track_focus(&self.action_focus)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.save_part(window, cx))));
         }
-        else if self.review.is_some()
+        else if let Some(review) = &self.review
         {
+            let command = review.command;
+            let current = move |workspace: &Workspace| workspace.part_editor.as_ref().is_some_and(|editor|
+                editor.departure.is_none() && editor.applied.is_none()
+                    && editor.review.as_ref().is_some_and(|review| review.command == command));
             bar = bar.child(control("part-apply", "검토한 변경 적용", 30).track_focus(&self.action_focus)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_part(window, cx))))
-                .child(control("part-edit", "입력으로 돌아가기", 31)
-                    .on_click(cx.listener(|workspace, _, window, cx|
+                .on_click(cx.listener(move |workspace, _, window, cx|
+                {
+                    if current(workspace)
                     {
-                        if let Some(editor) = &mut workspace.part_editor && editor.applied.is_none()
+                        workspace.apply_part(window, cx);
+                    }
+                })))
+                .child(control("part-edit", "입력으로 돌아가기", 31)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        if current(workspace) && let Some(editor) = &mut workspace.part_editor
                         {
                             editor.review = None;
                             editor.error = None;

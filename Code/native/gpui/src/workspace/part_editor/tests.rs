@@ -78,6 +78,8 @@ fn placement_keeps_original_step_missing_values_and_single_receipt()
     assert!(source.review(&project, fields.clone()).is_err());
     fields.reason = "기구 배치 확인".to_owned();
     let review = source.review(&project, fields.clone()).unwrap();
+    let refreshed = source.review(&project, fields.clone()).unwrap();
+    assert_ne!(review.command, refreshed.command);
     assert!(em_status(&review.report).contains("지원하지 않는 물체"));
     assert_eq!(project.head(), source.revision);
     let mut stale = fields.clone();
@@ -242,4 +244,36 @@ fn pending_placement_uses_destination_identity()
     assert_eq!(source.destination(Departure::Design), "설계로 돌아가기");
     assert_eq!(source.destination(Departure::Reset), "현재 물체의 저장값 복원");
     assert_eq!(source.destination(Departure::Window), "본창 닫기");
+}
+
+/// @brief 같은 목적지를 두 번 열어도 지난 확인을 현재 폐기 명령으로 인식하지 않는다.
+#[test]
+fn renewed_departure_is_independent_even_for_the_same_object()
+{
+    use super::departure::Confirmation;
+    let destination = super::Departure::Select(Uuid::from_u128(2102));
+    let first = Confirmation::new(destination);
+    let second = Confirmation::new(destination);
+    let mut pending = Some(second);
+    assert!(first.consume(&mut pending).is_none());
+    assert!(pending == Some(second));
+    assert!(second.consume(&mut pending) == Some(destination));
+    assert!(second.consume(&mut pending).is_none());
+}
+
+/// @brief 음수 좌표, 빈칸과 미정 기호를 숫자로 쓸 수 없는 회전값과 구분한다.
+#[test]
+fn invalid_rotation_focus_skips_missing_and_negative_coordinates()
+{
+    let mut fields = super::model::Fields
+    {
+        pose: ["-5", "", "-", "-22.5000"].map(str::to_owned),
+        ..Default::default()
+    };
+    assert_eq!(fields.invalid_pose(), None);
+    for value in ["NaN", "inf", "1e999", "회전"]
+    {
+        fields.pose[3] = value.to_owned();
+        assert_eq!(fields.invalid_pose(), Some(3));
+    }
 }

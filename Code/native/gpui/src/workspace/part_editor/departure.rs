@@ -1,7 +1,7 @@
 //! @brief 물체 선택, 설계 복귀와 본창 종료 전 미검토 변경을 보호한다.
 
 use super::{Import, PartEditor, Workspace, control, label, section_title};
-use gpui::{Context, Div, KeyDownEvent, Window, div, prelude::*};
+use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*};
 use uuid::Uuid;
 
 /// @brief 입력을 버린 뒤 재개할 사용자 동작이다.
@@ -13,6 +13,28 @@ pub(super) enum Departure
     CancelImport,
     Design,
     Window,
+}
+
+/// @brief 같은 물체로 다시 이동하는 경우에도 이번에 확인한 입력에만 폐기 요청을 허용한다.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Confirmation
+{
+    action: Departure,
+    token: Uuid,
+}
+
+impl Confirmation
+{
+    pub(super) fn new(action: Departure) -> Self
+    {
+        Self { action, token: Uuid::new_v4() }
+    }
+
+    /// @brief 지난 명령이 도착하면 현재 결정은 그대로 두고, 일치한 결정만 한 번 꺼낸다.
+    pub(super) fn consume(self, pending: &mut Option<Self>) -> Option<Departure>
+    {
+        pending.take_if(|current| *current == self).map(|decision| decision.action)
+    }
 }
 
 impl PartEditor
@@ -69,15 +91,19 @@ impl PartEditor
             }
             Ok(true) => {}
         }
-        self.departure = Some(action);
+        self.departure = Some(Confirmation::new(action));
+        self.leave_scroll.set_offset(Default::default());
         self.stay_focus.focus(window, cx);
         cx.notify();
         true
     }
 
     /// @brief 확인 화면에서는 계속 편집에 먼저 초점을 둔다.
-    pub(super) fn confirmation(&self, action: Departure, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn confirmation(&self, decision: Confirmation, cx: &mut Context<Workspace>) -> Div
     {
+        let action = decision.action;
+        let current = move |workspace: &Workspace| workspace.part_editor.as_ref()
+            .is_some_and(|editor| editor.departure == Some(decision));
         let discard = match action
         {
             Departure::Select(_) => "입력 버리고 다른 물체 열기",
@@ -97,15 +123,23 @@ impl PartEditor
         div().w_full().min_h_0().flex().flex_col().gap_3().p_3()
             .child(section_title("적용하지 않은 외부 물체 입력이 있습니다"))
             .child(label("part-leave-warning", "버린 입력은 되살릴 수 없습니다. STEP 원본과 저장된 배치는 유지됩니다.".to_owned()))
-            .child(div().id("part-leave-details").w_full().min_h_0().overflow_y_scroll()
+            .child(div().id("part-leave-details").accessibility_id("part-leave-details").role(Role::Group)
+                .aria_label("버리기 전 외부 물체 입력 비교").w_full().min_h_0().overflow_y_scroll()
+                .track_scroll(&self.leave_scroll)
                 .child(label("part-leave-project", self.title.to_string())).child(details))
-            .child(div().flex_none().flex().flex_wrap().gap_2()
+            .child(div().id(format!("part-decision-{}", decision.token)).flex_none().flex().flex_wrap().gap_2()
                 .child(control("part-stay", "계속 편집", 1).track_focus(&self.stay_focus)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_part(window, cx))))
-                .child(control("part-discard", discard, 2)
-                    .on_click(cx.listener(|workspace, _, window, cx|
+                    .on_click(cx.listener(move |workspace, _, window, cx|
                     {
-                        if let Some(action) = workspace.part_editor.as_mut().and_then(|editor| editor.departure.take())
+                        if current(workspace)
+                        {
+                            workspace.keep_part(window, cx);
+                        }
+                    })))
+                .child(control("part-discard", discard, 2)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        if let Some(action) = workspace.part_editor.as_mut().and_then(|editor| decision.consume(&mut editor.departure))
                         {
                             workspace.resume_part(action, window, cx);
                         }
@@ -200,6 +234,25 @@ impl Workspace
             return;
         };
         let key = &event.keystroke;
+        let scroll = if editor.departure.is_some()
+        {
+            Some(&editor.leave_scroll)
+        }
+        else if editor.review.is_some() && editor.import.is_none()
+        {
+            Some(&editor.scroll)
+        }
+        else
+        {
+            None
+        };
+        if !key.modifiers.modified() && let Some(scroll) = scroll
+            && crate::list_navigation::scroll_detail(scroll, &key.key)
+        {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let save = key.key == "s" && key.modifiers.control && !key.modifiers.alt;
         if key.key != "escape" && !save
         {

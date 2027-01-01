@@ -460,7 +460,7 @@ impl Render for Detached
 
 fn heading(id: &'static str, label: SharedString) -> impl IntoElement
 {
-    div().id(id)
+    div().id(id).accessibility_id(id)
         .role(gpui::Role::Heading)
         .aria_level(1)
         .aria_label(label.clone())

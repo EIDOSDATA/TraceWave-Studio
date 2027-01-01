@@ -35,7 +35,8 @@ pub(super) struct PartEditor
     applied: Option<Uuid>,
     published: Option<Value>,
     error: Option<String>,
-    departure: Option<Departure>,
+    departure: Option<departure::Confirmation>,
+    leave_scroll: ScrollHandle,
     return_focus: Option<FocusHandle>,
     record_targets: Vec<Target>,
     inspection_target: Target,
@@ -95,6 +96,7 @@ impl PartEditor
             published: None,
             error: None,
             departure: None,
+            leave_scroll: ScrollHandle::new(),
             return_focus,
             action_focus: cx.focus_handle().tab_index(30).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
@@ -200,7 +202,22 @@ impl Workspace
                 editor.scroll.set_offset(Default::default());
                 editor.focus_current(window, cx);
             }
-            Err(error) => editor.error = Some(error.to_string()),
+            Err(error) =>
+            {
+                editor.error = Some(error.to_string());
+                if let Ok(fields) = editor.draft.current(cx)
+                {
+                    if fields.reason.trim().is_empty() && fields != editor.source.fields
+                    {
+                        editor.draft.reason.focus(window, cx);
+                    }
+                    else if let Some(index) = fields.invalid_pose()
+                    {
+                        editor.error = Some(format!("{}에 유한한 숫자를 입력하거나 미정이면 비우십시오.", model::POSE[index].1));
+                        editor.draft.pose[index].focus(window, cx);
+                    }
+                }
+            }
         }
         cx.notify();
     }

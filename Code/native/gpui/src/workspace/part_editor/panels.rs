@@ -171,7 +171,7 @@ impl PartEditor
         form.child(flags)
             .child(label("part-em-original", format!("저장값  {}", em_status(&self.source.report))))
             .when(self.draft.flags[2] && self.source.report["step"].is_object(), |panel| panel
-                .child(label("part-em-warning", "외부 STEP의 해석 포함 요청은 현재 해석기에서 지원하지 않습니다.".to_owned())
+                .child(label("part-em-warning", "외부 STEP의 해석 포함 요청은 현재 해석기에서 지원하지 않습니다. 이 물체를 계산에서 제외하려면 ‘해석 포함’을 끄세요. 화면 표시와 STEP 출력 설정은 유지됩니다.".to_owned())
                     .text_color(rgb(0x895100))))
             .child(self.draft.reason.row())
     }
