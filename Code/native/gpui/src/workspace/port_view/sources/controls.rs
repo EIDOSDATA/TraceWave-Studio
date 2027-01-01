@@ -26,7 +26,7 @@ pub(super) fn command(
 impl SourcesView
 {
     /// @brief 결과를 직접 고르기 전에는 표본이 없음을 유지한다.
-    pub(super) fn result_controls(&self, port: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn result_controls(&self, port: &Value, table: Stateful<Div>, cx: &mut Context<Workspace>) -> Div
     {
         let open = command(self.generation, control("port-open-result-reference", "결과에서 Z0 보기", 89), cx, |workspace, window, cx|
         {
@@ -40,16 +40,17 @@ impl SourcesView
             workspace.open_port_reference_results(window, cx);
         });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_1()
-            .child(div().flex().child(self.result_button.track(open)));
+            .child(self.result_button.track_input_section(div().flex()
+                .child(open.track_focus(&self.result_button.handle()))));
         let Some(value) = self.result.as_ref().and_then(|reading| reading.verified.as_ref().ok()) else
         {
-            return panel;
+            return panel.child(table);
         };
         let index = value.position;
         let count = value.count;
         let Some(hz) = value.sample["frequency_hz"].as_f64() else
         {
-            return panel;
+            return panel.child(table);
         };
         let z0 = samples::impedance(&value.sample["z0_ohm"][value.port_index]);
         let title = format!("선택 표본 {}번 · 총 {count}개 · {hz} Hz · Z0 {z0}", index + 1);
@@ -64,14 +65,16 @@ impl SourcesView
         let field = div().id("port-result-z0-selected").accessibility_id("port-result-z0-selected")
             .role(Role::Group).aria_label(format!("{title} · {limits}"))
             .aria_description("좌우 화살표로 표본 이동 · Home 첫 표본 · End 마지막 표본")
-            .border_1().border_color(rgb(0xd5deea)).p_2().bg(rgb(0xf5f8fc))
+            .border_1().border_color(rgb(0xd5deea)).p_1().bg(rgb(0xf5f8fc))
             .focus(|style| style.border_color(rgb(0x1464ce))).on_key_down(cx.listener(sample_key))
-            .flex().flex_wrap().items_center().justify_between().gap_2()
+            .flex().flex_wrap().items_center().justify_between().gap_1()
             .child(div().min_w_0().child(title))
-            .child(div().min_w_0().text_sm().px_2().py_1().bg(rgb(background)).text_color(rgb(foreground)).child(limits));
+            .child(div().min_w_0().text_xs().px_1().py_1().bg(rgb(background)).text_color(rgb(foreground)).child(limits));
+        let comparison = div().w_full().min_w_0().flex().flex_col().gap_1().child(table);
+        let sample = div().min_w_0().flex().flex_col().gap_1().child(field.track_focus(&self.sample.handle()));
         if count <= 1
         {
-            return panel.child(self.sample.track(field));
+            return panel.child(self.sample.track_trailing_preview(comparison.child(sample)));
         }
         let mut buttons = div().flex().flex_wrap().items_center().gap_1();
         for (slot, (id, title, key)) in [
@@ -89,10 +92,9 @@ impl SourcesView
                 move_sample(view, key, window, cx));
             buttons = buttons.child(self.moves[slot].track(button));
         }
-        let sample = div().min_w_0().flex().flex_col().gap_1()
-            .child(field.track_focus(&self.sample.handle()))
-            .child(buttons.child(div().text_xs().child("← → 표본 이동 · Home 처음 · End 끝")));
-        panel.child(self.sample.track_input(sample))
+        let sample = sample.child(buttons.child(div().text_xs().child("← → 표본 이동 · Home 처음 · End 끝")));
+        // 저항과 기준면을 표본에 붙인다. 긴 출처로 한 화면을 넘는 경우에는 이동할 표본을 우선한다.
+        panel.child(self.sample.track_trailing_preview(comparison.child(sample)))
     }
 }
 

@@ -6,6 +6,8 @@ use super::{
 use gpui::{Div, Role, Stateful, div, prelude::*, px, rgb};
 
 const TITLES: [&str; 4] = ["구분", "기록 값", "출처", "상태"];
+// 기준면 원문과 대역 상태가 길어지는 두 열에 여유를 두고 표 머리글과 같은 비율을 유지한다.
+const WEIGHTS: [f32; 4] = [22., 27., 21., 30.];
 
 /// @brief 빈 문자열 두 개는 동일 기준으로 판정하지 않고 실제 원문이 있는 경우만 비교한다.
 pub(super) fn plane_state(left: &Value, right: &Value) -> &'static str
@@ -24,21 +26,21 @@ pub(super) fn plane_state(left: &Value, right: &Value) -> &'static str
 fn row(index: usize, id: &'static str, summary: String, cells: [String; 4]) -> Stateful<Div>
 {
     div().id(id).accessibility_id(id).role(Role::Row).aria_row_index(index).aria_label(summary.clone()).aria_value(summary)
-        .w_full().min_w_0().p_2().flex().flex_wrap().gap_2()
+        .w_full().min_w_0().px_1().py(px(1.)).flex().flex_wrap().gap_1()
         .border_b_1().border_color(rgb(0xd5deea))
         .when(index % 2 == 0, |line| line.bg(rgb(0xf5f8fc)))
         .children(cells.into_iter().enumerate().map(|(column, value)|
         {
             let key = format!("{id}-{column}");
             div().id(key.clone()).accessibility_id(key).role(Role::Cell).aria_column_index(column)
-                .aria_label(format!("{} · {value}", TITLES[column])).flex_1().min_w(px(155.)).child(value)
+                .aria_label(format!("{} · {value}", TITLES[column])).flex_basis(px(0.)).flex_grow(WEIGHTS[column]).min_w(px(145.)).child(value)
         }))
 }
 
 impl SourcesView
 {
     /// @brief 같은 결과에서 확인한 첫 표본과 직접 선택한 주파수를 구별한다.
-    pub(super) fn table(&self, port: &Value, result: PortResultReference<'_>) -> Div
+    pub(super) fn table(&self, port: &Value, result: PortResultReference<'_>) -> (Stateful<Div>, Div)
     {
         let resistance = quantity_value(port, "resistance");
         let state = input_status(port, "resistance");
@@ -127,13 +129,13 @@ impl SourcesView
         let actual = text(&plane);
         let table = div().id("port-reference-table").accessibility_id("port-reference-table").role(Role::Table)
             .aria_label("급전과 결과의 기준 정보").aria_row_count(7).aria_column_count(4)
-            .border_1().border_color(rgb(0xd5deea)).w_full().min_w_0().text_sm().flex().flex_col()
-            .child(div().id("port-reference-header").role(Role::Row).aria_row_index(0)
-                .p_2().flex().flex_wrap().gap_2().bg(rgb(0xeaf0f8))
+            .border_1().border_color(rgb(0xd5deea)).w_full().min_w_0().text_xs().flex().flex_col()
+            .child(div().id("port-reference-header").accessibility_id("port-reference-header").role(Role::Row).aria_row_index(0)
+                .px_1().py(px(2.)).flex().flex_wrap().gap_1().bg(rgb(0xeaf0f8))
                 .children(TITLES.into_iter().enumerate().map(|(index, title)|
                 {
                     div().id(format!("port-reference-heading-{index}")).role(Role::ColumnHeader)
-                        .aria_label(title).aria_column_index(index).flex_1().min_w(px(155.)).child(title)
+                        .aria_label(title).aria_column_index(index).flex_basis(px(0.)).flex_grow(WEIGHTS[index]).min_w(px(145.)).child(title)
                 })))
             .child(row(1, "port-source-physical-resistance", format!("물리 포트 저항 · {caption}"),
                 ["물리 포트 저항".into(), resistance, source.into(), state.into()]))
@@ -147,6 +149,6 @@ impl SourcesView
                 ["실물 커넥터와 실장".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]))
             .child(row(6, "port-measurement-reference-plane", "측정 기준면과 교정 · 미정".into(),
                 ["측정 기준면과 교정".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]));
-        div().min_w_0().flex().flex_col().gap_2().child(table).child(output)
+        (table, output)
     }
 }

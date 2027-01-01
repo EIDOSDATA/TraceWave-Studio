@@ -29,7 +29,7 @@ impl SourcesView
             .child(section_title("저장 급전 출처 상세 · Esc 닫기").text_sm());
         let generation = self.generation;
         let close = command(generation, control("port-source-details-close", "출처 상세 닫기", 97), cx, toggle);
-        div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd5deea))
+        div().w_full().min_w_0().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd5deea))
             .child(self.details_heading.track_section(heading))
             .child(label("port-source-revision", format!("입력 개정 {}", text(revision))))
             .child(label("port-source-port-id", format!("급전 ID {}", text(&port["id"]))))
@@ -37,7 +37,7 @@ impl SourcesView
                 .child(section_title("저장 급전 기준면").text_sm())
                 .child(label("port-source-plane-value", text(&port["reference_plane"]).to_owned()))
                 .child(label("port-source-plane-path", format!("입력 경로 ports.{}.reference_plane", text(&port["id"])))))
-            .child(div().flex().flex_wrap().gap_2().children(QUANTITIES.into_iter().map(|(key, title)|
+            .child(div().flex().flex_wrap().gap_1().children(QUANTITIES.into_iter().map(|(key, title)|
                 quantity(port, key, title))))
             .when(!rows(&port["adoption_evidence"]).is_empty(), |panel| panel.child(self.adoption(port)))
             .child(self.close_button.track(close))
@@ -75,16 +75,17 @@ fn quantity(port: &Value, key: &str, title: &str) -> Div
     {
         format!("{value} · {method} · {status}")
     };
-    div().flex_1().min_w(px(228.)).max_w_full().flex().flex_col().gap_1().p_2().bg(rgb(0xf5f8fc))
+    // 같은 급전의 저항과 대역 양끝을 먼저 대조한 뒤 긴 경로와 매개변수 ID를 확인한다.
+    div().flex_1().min_w(px(196.)).max_w_full().flex().flex_col().gap_1().p_1().bg(rgb(0xf5f8fc))
         .child(section_title(format!("{title} 출처")).text_sm())
-        .child(label(format!("port-source-{key}-value"), caption))
-        .child(label(format!("port-source-{key}-path"), format!("입력 경로 ports.{}.{key}", text(&port["id"]))))
-        .when_some(parameter, |row, id| row.child(label(format!("port-source-{key}-parameter"), format!("매개변수 ID {id}"))))
+        .child(label(format!("port-source-{key}-value"), caption).text_xs())
         .when(refs.is_empty(), |row| row.child(label(format!("port-source-{key}-empty"), "미지정".to_owned())))
         .children(refs.iter().enumerate().filter_map(|(index, record)|
         {
             Some(label(format!("port-source-{key}-{index}"), record.as_str()?.to_owned()))
         }))
+        .child(label(format!("port-source-{key}-path"), format!("입력 경로 ports.{}.{key}", text(&port["id"]))).text_xs())
+        .when_some(parameter, |row, id| row.child(label(format!("port-source-{key}-parameter"), format!("매개변수 ID {id}"))))
 }
 
 /// @brief 상세 제목에서 Esc를 누르거나 닫기를 선택하면 열었던 단추로 돌아간다.

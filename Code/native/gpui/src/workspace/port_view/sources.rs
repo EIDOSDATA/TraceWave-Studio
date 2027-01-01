@@ -18,6 +18,9 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+const DESIGN_POLICY: &str = "급전은 저장한 설계 조건입니다. 설계와 해석에는 계측기 연결이 필요 없습니다.";
+const MEASUREMENT_EVIDENCE: &str = "실측 자료와 대조할 때만 동일 시료의 실장 정보와 교정 기록, 측정 기준면을 확인하세요.";
+
 pub(super) struct SourcesView
 {
     generation: Uuid,
@@ -70,15 +73,14 @@ impl SourcesView
     ) -> Div
     {
         let selected = reference(results, uuid(&port["id"]), revision);
+        let (table, evidence) = self.table(port, selected);
         let panel = div().id(format!("port-sources-{}", self.generation))
             .w_full().min_w_0().flex().flex_col().gap_2()
             .child(section_title(format!("{}의 기준 정보", text(&port["name"]))))
-            .child(label("port-reference-policy",
-                "급전은 저장한 설계 조건입니다. 실장 커넥터와 측정 기준면·교정은 별도 근거가 필요합니다.".to_owned()))
-            .child(self.table(port, selected))
-            .child(self.result_controls(port, cx))
-            .child(label("port-reference-physical-evidence",
-                "동일 시료의 실장 정보와 교정 기록을 확보한 뒤 측정 기준면을 대조하십시오.".to_owned())
+            .child(label("port-reference-policy", DESIGN_POLICY.to_owned()))
+            .child(self.result_controls(port, table, cx))
+            .child(evidence)
+            .child(label("port-reference-physical-evidence", MEASUREMENT_EVIDENCE.to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x174d91)))
             .child(self.details_button.track(self.details_toggle(cx)));
         div().w_full().min_w_0().child(panel.when(self.show_details, |panel|
