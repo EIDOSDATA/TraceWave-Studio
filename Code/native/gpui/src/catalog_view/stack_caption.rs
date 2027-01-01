@@ -1,7 +1,7 @@
 //! @brief 현재 연 적층의 표기와 공칭 두께를 발행 원문 및 검색 초점과 구분한다.
 
 use super::label;
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, div, prelude::*, rgb};
 use serde_json::Value;
 
 /// @brief 발행 표의 알려진 두께 설명만 번역하고 모델명과 수량, 단위, 공차를 그대로 둔다.
@@ -30,7 +30,10 @@ pub(super) fn summary(item: &Value) -> Div
     let name = display(item["label"].as_str().unwrap_or("이름 미기록"));
     div().flex().flex_col().gap_1().p_2().bg(rgb(0xe8eff7)).text_color(rgb(0x20344c))
         .child(label("catalog-stack-name", name))
-        .child(label("catalog-stack-properties", properties(item)).text_size(px(13.)))
+        .child(div().flex().flex_wrap().gap_2()
+            .child(label("catalog-stack-properties", properties(item)).text_size(gpui::rems(13. / 16.)))
+            .child(label("catalog-publisher-note", "발행 업체와 소재 제조사는 다를 수 있습니다.".into())
+                .text_size(gpui::rems(13. / 16.))))
 }
 
 #[cfg(test)]

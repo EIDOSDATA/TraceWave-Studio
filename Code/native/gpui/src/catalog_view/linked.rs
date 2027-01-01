@@ -62,7 +62,7 @@ impl CatalogView
         {
             return;
         }
-        let Some(stack) = self.detail.as_ref().filter(|source| source["entity"] == "stackups") else
+        let Some(stack) = self.source_data().filter(|source| source["entity"] == "stackups") else
         {
             return;
         };
@@ -70,7 +70,7 @@ impl CatalogView
         {
             Ok(detail) =>
             {
-                self.detail = Some(detail);
+                self.detail = Some(super::visit::Visit::open(detail));
                 self.scroll.set_offset(Default::default());
                 self.failure = None;
             }

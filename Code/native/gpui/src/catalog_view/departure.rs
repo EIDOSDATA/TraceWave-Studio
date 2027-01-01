@@ -107,7 +107,7 @@ impl CatalogView
         {
             return None;
         }
-        let current = self.detail.as_ref().and_then(|detail| detail["item"]["id"].as_str());
+        let current = self.source_data().and_then(|detail| detail["item"]["id"].as_str());
         let material = self.review.as_ref().is_some_and(|review| review.input["specification"]["source"].is_null());
         let hidden = matches!(target, Destination::Apply) && self.review.as_ref()
             .is_some_and(|review| review.deferred.iter().any(Option::is_some));

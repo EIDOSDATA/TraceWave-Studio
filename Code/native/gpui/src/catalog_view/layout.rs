@@ -2,12 +2,13 @@
 
 use super::{CatalogView, Destination, ReviewEditor, TYPES, control, label, material_editor, section_title};
 use super::review::{Checks, draft_panel, project_panel};
-use gpui::{Context, Role, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Role, SharedString, Window, div, prelude::*, px, rems, rgb};
 
 impl Render for CatalogView
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        crate::preferences::scale(window, cx);
         if let Some(decision) = &self.decision
         {
             return self.decision_panel(decision, cx);
@@ -17,6 +18,7 @@ impl Render for CatalogView
             return self.connection_panel(cx);
         }
         let narrow = window.viewport_size().width < px(735.);
+        let compact = narrow && crate::preferences::current(cx).larger_controls;
         let editing_fields = self.editor.is_some();
         let kinds = TYPES.iter().enumerate().map(|(index, (_, name, _))|
         {
@@ -28,14 +30,15 @@ impl Render for CatalogView
                 .when(index == self.kind, |tab| tab.bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce)))
                 .child(*name).on_click(cx.listener(move |view, _, window, cx| view.start_search(index, window, cx)))
         }).collect::<Vec<_>>();
-        let mut body = crate::panel().gap_2().p_3().bg(rgb(0xf1f4f8)).text_color(rgb(0x20344c))
+        let mut body = crate::panel().gap_2().p_3().when(compact, |panel| panel.gap_1().p_2())
+            .bg(rgb(0xf1f4f8)).text_color(rgb(0x20344c))
             .child(div().w_full().flex().flex_wrap().items_center().gap_2()
                 .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
                 .child(div().flex_1())
                 .when(self.page.is_some() && !editing_fields && window.viewport_size().width >= px(640.), |header|
                 {
-                    header.child(label("catalog-keys", "↑ ↓ 행 이동 · Enter 원문 열기 · Esc 검색으로".into())
-                        .text_size(px(13.)).text_color(rgb(0x40556c)))
+                    let keys = if compact { "↑↓ 이동 · Enter 원문 열기" } else { "↑ ↓ 행 이동 · Enter 원문 열기 · Esc 검색으로" };
+                    header.child(label("catalog-keys", keys.into()).text_size(rems(13. / 16.)).text_color(rgb(0x40556c)))
                 })
                 .child(control("catalog-close", "닫기", 8)
                     .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Close, window, cx)))))
@@ -63,40 +66,36 @@ impl Render for CatalogView
         let checks = self.review.as_ref().filter(|review| !review.input["specification"]["source"].is_null())
             .map(|review| Checks::read(&review.candidate));
         let mut reference = self.reference_panel(checks.as_ref());
-        if let Some(detail) = &self.detail
+        if let Some(visit) = &self.detail
         {
+            let detail = &visit.data;
             let raw = &detail["raw"];
             let id = detail["item"]["id"].as_str().unwrap_or("").to_owned();
             let linked = detail["entity"] == "native_templates" && self.kind == 0;
             let actions = div().flex().flex_wrap().items_center().gap_2().child(section_title("원문"))
                 .when(detail["entity"] == "stackups", |actions|
                 {
-                    actions.child(control("catalog-linked-template", "연결된 제조사 표 보기", 18)
-                        .on_click(cx.listener(|view, _, window, cx| view.open_linked(window, cx))))
+                    actions.child(visit.control("catalog-linked-template", "연결된 제조사 표 보기", 18, cx, Self::open_linked))
                 })
                 .when(linked, |actions|
                 {
                     let parent = detail["item"]["stackup_id"].as_str().unwrap_or_default().to_owned();
-                    actions.child(control("catalog-back-to-stack", "선택한 적층으로", 18)
-                        .on_click(cx.listener(move |view, _, window, cx|
-                        {
-                            view.request(Destination::Original(parent.clone(), 0), window, cx);
-                        })))
+                    actions.child(visit.control("catalog-back-to-stack", "선택한 적층으로", 18, cx,
+                        move |view, window, cx| view.request(Destination::Original(parent.clone(), 0), window, cx)))
                 })
                 .when(matches!(detail["entity"].as_str(), Some("native_templates" | "observations")), |actions|
                 {
-                    actions.child(control("catalog-open-draft", "적층 초안 보기", 18)
-                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Draft, window, cx))))
+                    actions.child(visit.control("catalog-open-draft", "적층 초안 보기", 18, cx,
+                        |view, window, cx| view.request(Destination::Draft, window, cx)))
                 })
                 .when(detail["entity"] == "observations" && self.workspace.is_some() && self.editor.is_none(), |actions|
                 {
-                    actions.child(control("catalog-edit-material", "관측 물성으로 재료 검토", 19)
-                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Material, window, cx))))
+                    actions.child(visit.control("catalog-edit-material", "관측 물성으로 재료 검토", 19, cx,
+                        |view, window, cx| view.request(Destination::Material, window, cx)))
                 })
                 .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none() && self.editor.is_none(), |actions|
                 {
-                    actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
-                        .on_click(cx.listener(|this, _, window, cx| this.review_project(window, cx))))
+                    actions.child(visit.control("catalog-review-project", "현재 프로젝트 후보 검토", 19, cx, Self::review_project))
                 })
                 .when_some(self.review.as_ref().filter(|review| self.editor.is_none()
                     && review.input["specification"]["source"].is_null() && review.candidate["can_apply"] == true)
@@ -157,19 +156,13 @@ impl Render for CatalogView
             if raw["offset"].as_u64().is_some_and(|offset| offset > 0)
             {
                 let first = id.clone();
-                rows = rows.child(control("catalog-first-fragment", "원문 처음", 21)
-                    .on_click(cx.listener(move |view, _, window, cx|
-                    {
-                        view.request(Destination::Original(first.clone(), 0), window, cx);
-                    })));
+                rows = rows.child(visit.control("catalog-first-fragment", "원문 처음", 21, cx,
+                    move |view, window, cx| view.request(Destination::Original(first.clone(), 0), window, cx)));
             }
             if let Some(offset) = raw["next_offset"].as_u64()
             {
-                rows = rows.child(control("catalog-next-fragment", "다음 원문", 21)
-                    .on_click(cx.listener(move |view, _, window, cx|
-                    {
-                        view.request(Destination::Original(id.clone(), offset as usize), window, cx);
-                    })));
+                rows = rows.child(visit.control("catalog-next-fragment", "다음 원문", 21, cx,
+                    move |view, window, cx| view.request(Destination::Original(id.clone(), offset as usize), window, cx)));
             }
         }
         let input_error = match &self.editor

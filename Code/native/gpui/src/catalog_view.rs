@@ -14,6 +14,7 @@ mod layout;
 mod review;
 mod section;
 mod linked;
+mod visit;
 mod departure;
 mod search;
 mod records;
@@ -69,7 +70,7 @@ pub(crate) struct CatalogView
     page: Option<Value>,
     page_id: Uuid,
     request: Option<Value>,
-    detail: Option<Value>,
+    detail: Option<visit::Visit>,
     draft: Option<Value>,
     review: Option<ProjectReview>,
     editor: Option<ReviewEditor>,
@@ -117,7 +118,7 @@ impl CatalogView
         {
             return;
         };
-        let entity = self.detail.as_ref().filter(|detail| detail["item"]["id"] == record_id)
+        let entity = self.source_data().filter(|detail| detail["item"]["id"] == record_id)
             .map(|detail| &detail["entity"]).unwrap_or(&page["entity"]);
         match self.catalog.get(json!({
             "entity":entity, "catalog_id":page["catalog_id"], "id":record_id,
@@ -126,7 +127,7 @@ impl CatalogView
         {
             Ok(detail) =>
             {
-                if self.detail.as_ref().is_none_or(|view| view["item"]["id"] != record_id)
+                if self.source_data().is_none_or(|view| view["item"]["id"] != record_id)
                 {
                     self.draft = None;
                     self.review = None;
@@ -134,7 +135,7 @@ impl CatalogView
                     self.applied = None;
                     self.scroll.set_offset(Default::default());
                 }
-                self.detail = Some(detail);
+                self.detail = Some(visit::Visit::open(detail));
                 self.failure = None;
             }
             Err(error) => self.failure = Some(error.to_string()),
@@ -167,7 +168,7 @@ impl CatalogView
 
     fn source(&self) -> Option<Value>
     {
-        self.detail.as_ref().map(|detail| json!({"entity":detail["entity"],"catalog_id":detail["catalog_id"],"id":detail["item"]["id"]}))
+        self.source_data().map(|detail| json!({"entity":detail["entity"],"catalog_id":detail["catalog_id"],"id":detail["item"]["id"]}))
     }
 
     /// @brief 기존 원문을 현재 프로젝트 기준 개정에 고정한 후보로 표시한다.
@@ -303,7 +304,7 @@ impl CatalogView
     /// @brief 현재 프로젝트의 층과 관측 원문을 각각 고정해 새 재료의 후보를 설정한다.
     fn edit_material(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let (Some(detail),Some(workspace)) = (&self.detail,&self.workspace) else
+        let (Some(detail),Some(workspace)) = (self.source_data(),&self.workspace) else
         {
             return;
         };

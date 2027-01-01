@@ -74,7 +74,7 @@ impl CatalogView
         let focus = target.focus.clone();
         self.show_original(id, 0, cx);
         if self.failure.is_some() || self.editor.is_some() ||
-            self.detail.as_ref().and_then(|detail| detail["item"]["id"].as_str()) != Some(id)
+            self.source_data().and_then(|detail| detail["item"]["id"].as_str()) != Some(id)
         {
             return false;
         }
@@ -128,7 +128,7 @@ impl CatalogView
         let publisher = item["publisher"].as_str().unwrap_or("");
         let layers = item["layer_count"].as_u64().map(|value| format!(" · {value}층")).unwrap_or_default();
         let title = format!("{publisher} · {name}{layers}");
-        let active = self.detail.as_ref().is_some_and(|detail| selected(detail, self.kind, &id));
+        let active = self.source_data().is_some_and(|detail| selected(detail, self.kind, &id));
         let caption = if active
         {
             format!("✓ {title}")
@@ -143,7 +143,7 @@ impl CatalogView
             .focus(|style| style.underline().border_color(rgb(0x1464ce)))
             .border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
             .when(active, |row| row.bg(rgb(0xdceaf8)).aria_label(format!("선택됨 · {title}")))
-            .cursor_pointer().px_2().py_1().text_size(px(13.)).child(caption)
+            .cursor_pointer().px_2().py_1().text_size(gpui::rems(13. / 16.)).child(caption)
             .on_key_down(cx.listener(move |view, event, window, cx|
             {
                 if view.page_id == page_id
