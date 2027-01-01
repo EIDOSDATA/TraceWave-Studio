@@ -1,6 +1,6 @@
 //! @brief 검토한 고정 부하와 외부 정합망의 실제 표본·전력 진단을 연결한다.
 
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, Window, div, prelude::*};
+use gpui::{App, Context, Div, FocusHandle, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, Error, PinnedResultQuery, Project, Result};
 use uuid::Uuid;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{Page, array, show, source_button, status, table_with_spans};
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use crate::result_view::network::{comparison_plot_named, impedance, sample_state, scalar};
-use crate::result_view::action_with_focus;
+use crate::result_view::{ResultView, Tab, workbench::{command, invoke}};
 use crate::workspace::{Workspace, control, section_title};
 
 pub(super) mod selection;
@@ -46,6 +46,35 @@ struct Draft
     check: AnchoredControl,
     publish: AnchoredControl,
     review: Option<Review>,
+}
+
+/// @brief 초안 저장에 쓰는 명령 ID와 화면에서 한 번만 쓸 수 있는 요청을 구분한다.
+#[derive(Clone, Copy)]
+struct DraftRequest
+{
+    generation: Uuid,
+    command: Uuid,
+}
+
+impl DraftRequest
+{
+    fn active(self, page: Page, generation: Uuid, command: Option<Uuid>) -> bool
+    {
+        page == Page::Result && self.generation == generation && command == Some(self.command)
+    }
+
+    /// @brief 계산·적용·취소 중 한 동작을 받으면 이전 화면의 나머지 단추도 만료시킨다.
+    fn consume(self, view: &mut ResultView) -> bool
+    {
+        let matching = &mut view.matching;
+        let current = matching.coupling.draft.as_ref().map(|draft| draft.command);
+        if view.tab != Tab::Matching || !self.active(matching.page, matching.coupling.input_generation, current)
+        {
+            return false;
+        }
+        matching.coupling.renew_input();
+        true
+    }
 }
 
 struct Stored
@@ -160,26 +189,40 @@ impl Draft
     }
 
     /// @brief 입력 검증이 풀리면 초안과 재계산 경로만 제공한다.
-    fn render(&self, has_input: bool, cx: &mut Context<Workspace>) -> Div
+    fn render(&self, matching: &super::MatchingView, cx: &mut Context<Workspace>) -> Div
     {
+        let has_input = matching.coupling.has_load();
+        let request = DraftRequest { generation: matching.coupling.input_generation, command: self.command };
         let verified = self.review.as_ref().filter(|review| has_input && review.candidate["can_apply"] == true);
-        div().flex().flex_col().gap_2().child(section_title("고정 부하 결합 검토"))
-            .child(status("matching-coupling-selection",format!("부하 {} · 회로 {}",show(&self.load["label"]),show(&self.circuit["name"]))))
+        let selection = || status("matching-coupling-selection",
+            format!("부하 {} · 회로 {}",show(&self.load["label"]),show(&self.circuit["name"])));
+        div().flex().flex_col().gap_1()
+            .when(has_input, |panel| panel.child(section_title("고정 부하 결합 검토")).child(selection()))
             .child(self.name.render())
+            .when_some(matching.notice_element(), |panel, notice| panel.child(notice.text_xs().line_height(gpui::rems(0.98))))
             .when(!has_input, |panel| panel.child(status("matching-recover-input",
-                "원본 파일을 복원한 뒤 「결합 후보 계산」을 누르십시오.\n다른 부하를 쓰려면 「결합 검토 취소」를 누르십시오.".to_owned())
-                .bg(gpui::rgb(0xfff1d5)).text_color(gpui::rgb(0x793a00)).p_2()))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("matching-check-coupling","결합 후보 계산",81).track_focus(&self.check.focus)
-                    .anchor_scroll(Some(self.check.anchor.clone())).on_click(cx.listener(review)))
-                .when(verified.is_some(), |bar| bar.child(control("matching-apply-coupling","검토한 결합 적용",82)
-                    .track_focus(&self.publish.focus).anchor_scroll(Some(self.publish.anchor.clone())).on_click(cx.listener(publish))))
-                .child(control("matching-cancel-coupling","결합 검토 취소",83).on_click(action_with_focus(cx, |view, _| {
+                "원본 복원 후 「결합 후보 계산」을 누르세요.\n다른 부하는 「결합 검토 취소」 후 선택하세요.".to_owned())
+                .text_xs().line_height(gpui::rems(0.98)).bg(gpui::rgb(0xfff1d5)).text_color(gpui::rgb(0x793a00)).p_1()))
+            .child(div().id(format!("matching-coupling-actions-{}", request.generation)).flex().flex_wrap().gap_2()
+                // 검토 뒤 계산과 적용을 한 묶음으로 드러내고 위쪽 초점 테두리에 여백을 남긴다.
+                .when(verified.is_some(), |bar| bar.pt_1().anchor_scroll(Some(self.publish.anchor.clone())))
+                .child(invoke(control("matching-check-coupling","결합 후보 계산",81).track_focus(&self.check.focus)
+                    .anchor_scroll(Some(self.check.anchor.clone())), cx,
+                    move |workspace, window, cx| review(workspace, request, window, cx)))
+                .when(verified.is_some(), |bar| bar.child(invoke(control("matching-apply-coupling","검토한 결합 적용",82)
+                    .track_focus(&self.publish.focus), cx,
+                    move |workspace, window, cx| publish(workspace, request, window, cx))))
+                .child(command(control("matching-cancel-coupling","결합 검토 취소",83), cx, move |view, _| {
+                    if !request.consume(view)
+                    {
+                        return None;
+                    }
                     view.matching.coupling.draft = None;
                     view.matching.notice = None;
                     view.matching.page = Page::Load;
                     Some(view.matching.load_focus.handle())
-                }))))
+                })))
+            .when(!has_input, |panel| panel.child(selection()))
             .when_some(verified, |panel, review| {
                 let candidate = &review.candidate;
                 let basis = &candidate["matching_conditions"];
@@ -227,9 +270,13 @@ fn begin(workspace: &mut Workspace, generation: Uuid, window: &mut Window, cx: &
 }
 
 /// @brief 계산과 입력 검증에 모두 성공한 후보에서만 적용을 허용한다.
-fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn review(workspace: &mut Workspace, request: DraftRequest, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.update_results(|view, project| {
+        if !request.consume(view)
+        {
+            return None;
+        }
         let matching = &mut view.matching;
         if let Err(error) = matching.restore_draft_input(project)
         {
@@ -277,9 +324,13 @@ fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
 }
 
 /// @brief 적용이 거절되면 현재 원문을 다시 대조해 입력 손상과 편집 오류를 구별한다.
-fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn publish(workspace: &mut Workspace, request: DraftRequest, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|view, project| {
+        if !request.consume(view)
+        {
+            return None;
+        }
         let matching = &mut view.matching;
         let draft = matching.coupling.draft.as_mut()?;
         let original = draft.review.take()?;
@@ -315,7 +366,7 @@ fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
             }
         }
     }).flatten();
-    if workspace.update_results(|view,_| !view.matching.coupling.has_draft()) == Some(true)
+    if next.is_some() && workspace.update_results(|view,_| !view.matching.coupling.has_draft()) == Some(true)
     {
         workspace.scroll.set_offset(Default::default());
     }

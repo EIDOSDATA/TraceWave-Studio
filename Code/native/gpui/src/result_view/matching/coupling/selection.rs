@@ -141,13 +141,20 @@ impl MatchingView
     }
 
     /// @brief 사용자 초안을 남기고 다른 화면을 살펴본 후 결합 검토로 복귀할 수 있게 한다.
-    fn load_picker(&self, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view::matching) fn load_picker(&self, cx: &mut Context<Workspace>) -> Div
     {
         let bar = div().flex().flex_wrap().gap_1();
         if self.coupling.has_draft()
         {
-            return bar.child(command(control("matching-resume-coupling", "결합 검토 계속", 46), cx, |view, _|
+            let generation = self.coupling.input_generation;
+            return bar.child(command(control("matching-resume-coupling", "결합 검토 계속", 46), cx, move |view, _|
             {
+                if view.tab != Tab::Matching || view.matching.page != Page::Load
+                    || !view.matching.coupling.has_draft() || view.matching.coupling.input_generation != generation
+                {
+                    return None;
+                }
+                view.matching.coupling.renew_input();
                 view.matching.page = Page::Result;
                 Some(view.matching.result_focus.handle())
             }));
@@ -196,9 +203,8 @@ impl MatchingView
     pub(in crate::result_view::matching) fn render_load(&self, cx: &mut Context<Workspace>) -> impl IntoElement
     {
         let generation = self.coupling.input_generation;
-        let mut panel = div().id(format!("matching-input-{generation}")).flex().flex_col().min_w_0().gap_2()
-            .child(status("matching-load-policy", "입력 출처 · 저장한 복소 자료의 원래 주파수, 기준면, Z0 사용".to_owned()))
-            .child(self.load_picker(cx));
+        let mut panel = div().id(format!("matching-input-{generation}")).flex().flex_col().min_w_0().gap_1();
+        let policy = status("matching-load-policy", "입력 출처 · 저장한 복소 자료의 원래 주파수, 기준면, Z0 사용".to_owned());
         let Some(load) = &self.coupling.load else
         {
             let prompt = if self.coupling.has_draft()
@@ -209,12 +215,14 @@ impl MatchingView
             {
                 "결합할 고정 복소 자료를 선택하십시오."
             };
-            return panel.child(checks::requirements(None, None))
-                .child(status("matching-load-empty", prompt.to_owned())
-                    .bg(rgb(0xfff6e8)).p_2());
+            return panel.children(self.notice_element())
+                .child(status("matching-load-empty", prompt.to_owned()).bg(rgb(0xfff6e8)).p_1())
+                .when(!self.coupling.has_draft(), |row| row.child(self.load_picker(cx)))
+                .child(policy).child(checks::requirements(None, None));
         };
         let plane = checks::plane_status(self.selected(), load);
-        panel = panel.child(load.conditions());
+        panel = panel.when(!self.coupling.has_draft(), |row| row.child(self.load_picker(cx)))
+            .child(policy).child(load.conditions());
         if let Some(circuit) = self.selected()
         {
             let expected = &circuit["definition"]["load_reference_plane"];
@@ -250,12 +258,12 @@ impl MatchingView
                     .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
                     .on_click(move |_, window, cx| click(&(), window, cx))
                     .on_a11y_action(AccessibleAction::Click, move |_, window, cx| start(&(), window, cx));
-                actions = actions.child(self.begin_focus.track(button));
+                actions = actions.child(self.begin_focus.track_section(button));
             }
             panel = panel.child(actions);
         }
         let heading = status("matching-load-checks", "입력 확인 · 전체 주파수".to_owned())
-            .flex().flex_col().gap_1()
+            .flex().flex_col().gap_1().line_height(gpui::rems(1.05))
             .when_some(self.circuit_blocker(), |section, reason|
             {
                 section.child(status("matching-load-blocked", reason).role(Role::Alert)
@@ -263,6 +271,7 @@ impl MatchingView
             })
             .role(Role::Group).aria_label("입력 확인 · 전체 주파수").focus(|style| style.bg(rgb(0xe7f1ff)));
         panel.child(self.input_controls.check.track_section(heading))
+            .children(self.notice_element())
             .child(checks::requirements(Some((load, &self.coupling.input_report)), Some(plane)))
             .child(self.input_samples(load, cx))
     }

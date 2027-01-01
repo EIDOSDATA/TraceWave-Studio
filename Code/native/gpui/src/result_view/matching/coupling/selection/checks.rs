@@ -87,6 +87,7 @@ pub(super) fn requirements(checked: Option<(&Source, &Value)>, plane: Option<&st
         (format!("matching-input-{id}"), vec![title.to_owned(), check.to_owned(), state])
     }).collect();
     table_with_spans("matching-input-requirements", "고정 입력의 필수 조건", &["필수 항목", "확인 내용", "상태"], &[2, 3, 3], rows)
+        .text_xs().line_height(gpui::rems(0.98))
 }
 
 impl MatchingView

@@ -202,24 +202,30 @@ impl MatchingView
             }))
     }
 
+    /// @brief 입력 대조와 결합 복구는 해당 초점 바로 아래에 같은 오류를 한 번만 표시한다.
+    fn notice_element(&self) -> Option<gpui::Stateful<Div>>
+    {
+        let (message, failed) = self.notice.as_ref()?;
+        Some(div().id("matching-notice").accessibility_id("matching-notice")
+            .role(if *failed { Role::Alert } else { Role::Status })
+            .aria_label(message.clone()).child(message.clone())
+            .when(*failed, |item| item.text_color(rgb(0x91251e))))
+    }
+
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().flex().flex_col().gap_2();
-        if let Some((message, failed)) = &self.notice
-        {
-            panel = panel.child(div().id("matching-notice").accessibility_id("matching-notice")
-                .role(if *failed
-                {
-                    Role::Alert
-                }
-                else
-                {
-                    Role::Status
-                }).aria_label(message.clone()).child(message.clone()));
-        }
         if let Some(draft) = &self.draft
         {
-            return panel.child(draft.render(cx));
+            return panel.children(self.notice_element()).child(draft.render(cx));
+        }
+        if self.page == Page::Setup || (self.page == Page::Result && !self.coupling.has_draft())
+        {
+            panel = panel.children(self.notice_element());
+        }
+        else
+        {
+            panel = panel.gap_1();
         }
         let tabs = [
             ("matching-page-setup", "회로 구성", Page::Setup, &self.setup_focus),
@@ -234,7 +240,7 @@ impl MatchingView
                 .rounded(px(0.)).border_0().border_b_2().border_color(rgb(0xf4f7fb))
                 .when(self.page == page, |button| button.bg(rgb(0xffffff)).border_color(rgb(0x1464ce)))
                 .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)));
-            focus.track(command(tab, cx, move |view, project|
+            let tab = command(tab, cx, move |view, project|
             {
                 if view.matching.page != page
                 {
@@ -246,8 +252,20 @@ impl MatchingView
                     return view.matching.reopen_outcome(project);
                 }
                 None
-            }))
-        })));
+            });
+            if page == Page::Load || (page == Page::Result && self.coupling.has_draft())
+            {
+                focus.track_section(tab)
+            }
+            else
+            {
+                focus.track(tab)
+            }
+        })).when(self.page == Page::Load && self.coupling.has_draft(), |tabs|
+        {
+            // 아래쪽 탭으로 돌아온 직후에도 결합 초안으로 복귀하는 단추가 가려지지 않도록 한다.
+            tabs.child(div().id(format!("matching-resume-{}", self.coupling.input_request())).child(self.load_picker(cx)))
+        }));
         match self.page
         {
             Page::Load => return panel.child(self.render_load(cx)),

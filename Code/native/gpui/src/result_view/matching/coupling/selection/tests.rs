@@ -3,6 +3,30 @@
 use super::{Source, checks::plane_status, navigation::move_to};
 use serde_json::{Value, json};
 
+/// @brief 같은 초안으로 돌아와도 이전 계산·적용·취소 요청은 다시 실행되지 않는다.
+#[test]
+fn coupling_actions_require_the_current_command_page_and_input()
+{
+    use super::super::{DraftRequest, Page, View};
+    use uuid::Uuid;
+
+    let mut view = View::default();
+    view.renew_input();
+    let command = Uuid::new_v4();
+    let before = DraftRequest { generation: view.input_request(), command };
+    assert!(before.active(Page::Result, view.input_request(), Some(command)));
+    assert!(!before.active(Page::Load, view.input_request(), Some(command)));
+    assert!(!before.active(Page::Result, view.input_request(), None));
+    assert!(!before.active(Page::Result, view.input_request(), Some(Uuid::new_v4())));
+    view.renew_input();
+    assert!(!before.active(Page::Result, view.input_request(), Some(command)));
+    let calculated = DraftRequest { generation: view.input_request(), command };
+    view.clear_load();
+    assert!(!calculated.active(Page::Result, view.input_request(), Some(command)));
+    let retry = DraftRequest { generation: view.input_request(), command };
+    assert!(retry.active(Page::Result, view.input_request(), Some(command)));
+}
+
 /// @brief 마지막 한 점을 빠뜨리거나 없는 다음 페이지를 만들지 않는다.
 #[test]
 fn input_page_boundaries_use_the_pinned_count()
