@@ -302,6 +302,31 @@ mod tests
         }
     }
 
+    /// @brief 선택한 이벤트와 작업 상태, 경고, 실행 단추를 함께 노출하고 더 좁아지면 선택 행을 우선한다.
+    #[test]
+    fn focused_event_keeps_status_warning_and_actions_together()
+    {
+        let section = |y, height| Bounds::new(point(px(241.), px(y)), size(px(976.), px(height)));
+        let selected = section(861., 77.);
+        let states = section(945., 340.);
+        let commands = section(1292., 46.);
+        let parts = [selected, states, commands];
+        let group = group_region(&parts, px(504.), |items| items.first()).unwrap();
+        let dy = offset_delta(px(450.), px(942.), group.top(), group.bottom());
+        assert!(selected.top() + dy >= px(450.));
+        assert_eq!(commands.bottom() + dy, px(942.));
+        assert_eq!(group_region(&parts, px(400.), |items| items.first()), Some(selected));
+    }
+
+    /// @brief 잘린 검색 입력과 직전에 적용한 조건이 함께 드러나도록 여백까지 복원한다.
+    #[test]
+    fn event_query_reveals_the_edited_text_and_applied_condition()
+    {
+        let dy = offset_delta(px(450.), px(942.), px(417.), px(626.));
+        assert_eq!(dy, px(33.));
+        assert!(px(626.) + dy <= px(942.));
+    }
+
     /// @brief 작업 이벤트가 한 줄만 넘쳐도 제목 대신 가운데 조회 단추를 먼저 보여 준다.
     #[test]
     fn job_history_keeps_actions_in_view_when_too_tall()

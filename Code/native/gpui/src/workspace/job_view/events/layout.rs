@@ -7,7 +7,7 @@ impl EventView
 {
     /// @brief 검색과 복사, 진단 검토가 같은 선택을 사용한다.
     pub(in crate::workspace::job_view) fn render(
-        &self, project: &Project, cx: &mut Context<Workspace>,
+        &self, project: &Project, stacked: bool, cx: &mut Context<Workspace>,
     ) -> (Div, Option<Div>)
     {
         if let Some(review) = &self.diagnostic
@@ -17,6 +17,10 @@ impl EventView
         let detail = self.selected_event().and_then(|row| identity(&row["job_id"]))
             .map(|id| project.desktop_job_detail(id));
         let source = self.checked_source("job-events");
+        let logs = self.selected_event().zip(detail.as_ref().and_then(|result| result.as_ref().ok()))
+            .filter(|_| source.is_ok())
+            .and_then(|(row, job)| log::event_buttons(self.owner, row, job, &self.logs, cx));
+        let (inline, inspector) = self.context(project, detail, source, stacked);
         let count = self.rows.len();
         let end = (self.offset + PAGE_SIZE).min(count);
         let status = if count == 0
@@ -29,11 +33,7 @@ impl EventView
         };
         let owner = self.owner;
         let pending = self.query.read(cx).committed_value() != Some(self.applied.as_str());
-        let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
-            .child(div().flex().flex_wrap().items_center().gap_2().child(section_title("로그와 진단"))
-                .child(action(control("job-events-back", "작업 목록으로 돌아가기", 28), self.owner, cx,
-                    |workspace, window, cx| workspace.open_jobs(window, cx))))
-            .child(label("job-events-guide", "격자와 단계로 좁히거나 작업 번호를 입력하세요. 예시 · 2.5 mm 재후처리".to_owned()))
+        let search = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(div().min_w_0().child(self.query.clone()).on_key_down(cx.listener(
                 move |workspace, event: &KeyDownEvent, window, cx|
                 {
@@ -53,26 +53,28 @@ impl EventView
             .when(pending, |panel| panel.child(div().id("job-events-unapplied").accessibility_id("job-events-unapplied")
                 .role(Role::Status).px_2().py_1().bg(rgb(0xfff3d8)).text_color(rgb(0x763d09))
                 .aria_label("검색어 변경 중입니다. Enter로 결과를 갱신하세요.")
-                .child("검색어 변경 중입니다. Enter로 결과를 갱신하세요.")))
-            .when(count > 0, |panel| panel.child(self.table(cx)))
+                .child("검색어 변경 중입니다. Enter로 결과를 갱신하세요.")));
+        let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
+            .child(div().flex().flex_wrap().items_center().gap_2().child(section_title("로그와 진단"))
+                .child(action(control("job-events-back", "작업 목록으로 돌아가기", 28), self.owner, cx,
+                    |workspace, window, cx| workspace.open_jobs(window, cx))))
+            .child(label("job-events-guide", "격자와 단계로 좁히거나 작업 번호를 입력하세요. 예시 · 2.5 mm 재후처리".to_owned()))
+            .child(self.query_focus.track_input(search))
+            .when(count > 0, |panel| panel.child(self.table(inline, cx)))
             .when(self.offset > 0 || end < count, |panel| panel.child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |row| row.child(self.page_button(false, cx)))
                 .when(end < count, |row| row.child(self.page_button(true, cx)))))
-            .when_some(self.selected_event(), |panel, row| panel.child(self.actions(row, cx))
-                .when_some(detail.as_ref().and_then(|result| result.as_ref().ok()), |panel, job|
-                {
-                    panel.when(source.is_ok(), |panel|
-                        panel.children(log::event_buttons(self.owner, row, job, &self.logs, cx)))
-                }))
+            .when_some(self.selected_event().filter(|_| !stacked), |panel, row| panel.child(self.actions(row, cx)))
+            .children(logs)
             .when(self.copied, |panel| panel.child(div().id("job-events-copied").accessibility_id("job-events-copied")
                 .role(Role::Status).aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")))
             .child(label("job-events-privacy",
                 "복사는 선택한 이벤트 한 건에만 적용됩니다. 진단 파일은 입력 원문과 로그를 제외하며 검토 후 직접 저장합니다.".to_owned()));
-        (body, Some(self.context(project, detail, source)))
+        (body, Some(inspector))
     }
 
     /// @brief 선택한 행을 식별자로 구분하고 실행 버튼에 현재 선택과 네 열의 내용을 함께 알린다.
-    fn table(&self, cx: &mut Context<Workspace>) -> Div
+    fn table(&self, mut inline: Option<Div>, cx: &mut Context<Workspace>) -> Div
     {
         let count = self.rows.len().saturating_sub(self.offset).min(PAGE_SIZE);
         let table = div().id("job-events-table").accessibility_id("job-events-table")
@@ -99,7 +101,7 @@ impl EventView
                     .when(selected, |button| button.aria_label(format!("{name} · 선택됨")).bg(rgb(0xe7f1ff)))
                     .focus(|button| button.border_color(rgb(0x1464ce)))
                     .child(columns([text(&row["utc"]), &reference::title(row), event_stage(row), &description(row)]));
-                self.targets[index].track(action(button, self.owner, cx, move |workspace, window, cx|
+                let select = action(button, self.owner, cx, move |workspace, window, cx|
                 {
                     if let Some(events) = workspace.jobs.as_mut().and_then(|jobs| jobs.events.as_mut())
                     {
@@ -108,11 +110,21 @@ impl EventView
                             .and_then(|id| workspace.project.desktop_job_detail(id).ok())
                             .and_then(|detail| detail["sealed_logs"].as_array().map(Vec::len)).unwrap_or(0);
                         events.logs = (0..count).map(|i| FocusTarget::new(44 + i as isize, window, cx)).collect();
-                        events.targets[index].focus(window, cx);
+                        events.targets[index].focus_after_layout(&workspace.scroll, window, cx);
                         workspace.error = None;
                         cx.notify();
                     }
-                }))
+                });
+                let target = &self.targets[index];
+                if selected && let Some(states) = inline.take()
+                {
+                    let panel = div().w_full().min_w_0().flex().flex_col().gap_1()
+                        .child(select.track_focus(&target.handle()))
+                        .child(states)
+                        .child(self.actions(row, cx));
+                    return target.track_group(panel, |parts| parts.first());
+                }
+                target.track(select)
             }));
         div().min_w_0().child(table)
     }

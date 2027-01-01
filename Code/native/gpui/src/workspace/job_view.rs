@@ -118,7 +118,7 @@ impl JobView
     }
 
     /// @brief 선택한 실행의 로그와 전체 이벤트는 작업표와 별도의 화면으로 연다.
-    pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
+    pub(super) fn render(&self, project: &Project, stacked: bool, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
     {
         let (owner, (body, inspector)) = if let Some(log) = &self.log
         {
@@ -126,7 +126,7 @@ impl JobView
         }
         else if let Some(events) = &self.events
         {
-            (events.active_owner(), events.render(project, cx))
+            (events.active_owner(), events.render(project, stacked, cx))
         }
         else
         {

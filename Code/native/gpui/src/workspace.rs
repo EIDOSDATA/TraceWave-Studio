@@ -1151,14 +1151,15 @@ impl Render for Workspace
         }
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
-            let (body, inspector) = jobs.render(&self.project, cx);
+            let stacked = viewport.width < px(890.);
+            let (body, inspector) = jobs.render(&self.project, stacked, cx);
             let contents = view.when_some(self.error.clone(), |panel, error|
             {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             }).child(body);
             if let Some(inspector) = inspector
             {
-                let layout = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
+                let layout = self.review_layout(contents, inspector, compact, stacked, cx);
                 return self.studio_shell(layout, cx);
             }
             return self.studio_shell(contents, cx);

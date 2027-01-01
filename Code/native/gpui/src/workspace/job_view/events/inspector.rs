@@ -26,29 +26,36 @@ impl EventView
     /// @brief 출처를 검증하지 못하면 오류를 먼저 알리고, 검증된 상세 출처는 현재 상태 다음에 둔다.
     pub(super) fn context(
         &self, project: &Project, detail: Option<tracewave_core::Result<Value>>, source: Result<Option<Div>, String>,
-    ) -> Div
+        stacked: bool,
+    ) -> (Option<Div>, Div)
     {
         let panel = div().min_w_0().flex().flex_col().gap_1().p_2().text_sm();
         let title = section_title("작업 문맥").text_sm();
         let Some(row) = self.selected_event() else
         {
-            return panel.child(title.bg(rgb(0xf4f7fb)).p_2())
+            let empty = panel.child(title.bg(rgb(0xf4f7fb)).p_2())
                 .child(label("job-events-current", format!("현재 편집 개정 {}", project.head())))
                 .child(label("job-events-context-empty", "이벤트를 선택하면 입력 개정과 같은 작업의 현재 상태를 표시합니다.".to_owned()));
+            return (None, empty);
         };
         let (warning, origin) = match source
         {
             Ok(origin) => (None, origin),
             Err(message) => (Some(Self::source_error("job-events", message)), None),
         };
-        panel.px_1().line_height(gpui::rems(19. / 16.))
-            .child(div().flex().flex_wrap().items_center().justify_between().gap_1()
-                .child(title).child(format!("이벤트 {}", row["seq"])))
+        // 세로 배치에서만 같은 두 시점의 상태를 선택 행으로 옮긴다. 식별자는 속성에 남긴다.
+        let states = div().w_full().min_w_0().flex().flex_col().gap_1()
             .children(warning)
             .child(selected_record(row))
-            .when_some(detail, |panel, result| panel.child(context::event_authority(result)))
+            .when_some(detail, |panel, result| panel.child(context::event_authority(result)));
+        let (inline, side) = if stacked { (Some(states), None) } else { (None, Some(states)) };
+        let inspector = panel.px_1().line_height(gpui::rems(19. / 16.))
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_1()
+                .child(title).child(format!("이벤트 {}", row["seq"])))
+            .children(side)
             .child(label("job-events-relation", reference::relation(row, project.head(), project.saved_revision()).to_owned()))
             .children(origin)
-            .child(identifiers(row, project))
+            .child(identifiers(row, project));
+        (inline, inspector)
     }
 }

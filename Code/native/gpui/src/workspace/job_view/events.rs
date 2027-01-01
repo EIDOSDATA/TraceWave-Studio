@@ -28,6 +28,7 @@ pub(super) struct EventView
 {
     owner: Uuid,
     query: Entity<Note>,
+    query_focus: FocusTarget,
     applied: String,
     _query_change: gpui::Subscription,
     rows: Vec<Value>,
@@ -50,12 +51,14 @@ impl EventView
     fn new(project: &Project, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let query = cx.new(|cx| Note::new("job-events-query", "격자, 작업 번호 또는 메시지 검색", cx).with_tab_index(29));
+        let input = query.read(cx).focus.clone();
         let query_change = cx.observe(&query, |_, _, cx| cx.notify());
         Self
         {
             _query_change: query_change,
             owner: Uuid::new_v4(),
             query,
+            query_focus: FocusTarget::for_input(input, window, cx),
             applied: String::new(),
             rows: project.desktop_job_events(),
             offset: 0,
