@@ -109,3 +109,27 @@ fn comparison_charts_leave_room_for_both_readings()
     assert_eq!(comparison_height(px(320.)), px(156.));
     assert_eq!(comparison_height(px(800.)), px(205.));
 }
+
+/// @brief 측정 비교의 첫 쪽과 단일 주파수에서도 표본 출처와 복소 차이를 위한 높이를 남긴다.
+#[test]
+fn measured_comparison_leaves_room_for_both_source_indices_and_delta()
+{
+    use super::{comparison_height, measured_height, px, vertical_ticks};
+
+    assert_eq!(measured_height(px(282.)), px(96.));
+    assert!(measured_height(px(330.)) < comparison_height(px(330.)));
+    assert_eq!(measured_height(px(800.)), px(205.));
+    assert_eq!(vertical_ticks([-17.6838, -3.0749], measured_height(px(282.))).len(), 3);
+}
+
+/// @brief 음수의 마지막 소수 자릿수까지 눈금 열 안에 남기며 앱의 본문 배율을 함께 적용한다.
+#[test]
+fn comparison_axis_fits_negative_and_long_ticks()
+{
+    use super::axis_rems;
+
+    let width = axis_rems(&[-17.6838, -10.3793, -3.0749]);
+    assert_eq!(width * 16., 68.);
+    assert_eq!(width * 20., 85.);
+    assert!(axis_rems(&[-1234.5678]) > width);
+}

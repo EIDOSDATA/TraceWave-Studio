@@ -16,7 +16,8 @@ pub(super) struct Navigation
     groups: Vec<FocusTarget>,
     capture: [FocusTarget; 2],
     pub(super) align: [FocusTarget; 2],
-    pub(super) history: [ReturnTarget; 2],
+    pub(super) alignment_history: ReturnTarget,
+    pub(super) reports: Vec<FocusTarget>,
 }
 
 pub(super) struct ReturnTarget
@@ -57,7 +58,26 @@ impl Navigation
             groups: (0..GROUPS.len()).map(|index| target(52 + index as isize)).collect(),
             capture: [62, 63].map(&mut target),
             align: [48, 61].map(&mut target),
-            history: [100, 125].map(|index| ReturnTarget { reference: Value::Null, target: target(index) }),
+            alignment_history: ReturnTarget { reference: Value::Null, target: target(100) },
+            reports: Vec::new(),
+        }
+    }
+}
+
+impl crate::result_view::ResultView
+{
+    /// @brief 보고서를 처음 열기 전에도 목록의 각 단추를 Tab과 접근성 초점으로 드러낸다.
+    pub(crate) fn prepare_comparison_history(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        if self.tab == crate::result_view::Tab::Measurement
+        {
+            let count = array(&self.measurement.page["comparisons"]).len();
+            let reports = &mut self.measurement.navigation.reports;
+            reports.truncate(count);
+            for index in reports.len()..count
+            {
+                reports.push(FocusTarget::new(125 + index as isize, window, cx));
+            }
         }
     }
 }
@@ -231,15 +251,27 @@ impl MeasurementView
             let generation = self.record_generation;
             let record = self.detail["record_ref"].clone();
             let button = control(id, title, 62 + index as isize);
-            row = row.child(self.navigation.capture[index].track(command(button, cx, move |view, _|
+            row = row.child(self.navigation.capture[index].track(trigger(button, cx, move |workspace, window, cx|
             {
-                if view.tab != crate::result_view::Tab::Measurement || view.measurement.record_generation != generation
-                    || view.measurement.detail["record_ref"] != record
+                let scroll = workspace.scroll.clone();
+                let target = workspace.update_results(|view, _|
                 {
-                    return None;
+                    if view.tab != crate::result_view::Tab::Measurement || view.measurement.record_generation != generation
+                        || view.measurement.detail["record_ref"] != record
+                    {
+                        return None;
+                    }
+                    view.comparison.capture_record(index, &view.measurement.detail);
+                    let target = &view.measurement.navigation.capture[index];
+                    // 첫 지정으로 목록 위에 비교 요약이 생기면 초점이 그대로여도 새 위치를 확인한다.
+                    target.reveal_after_layout(&scroll);
+                    Some(target.handle())
+                }).flatten();
+                if let Some(target) = target
+                {
+                    target.focus(window, cx);
+                    cx.notify();
                 }
-                view.comparison.capture_record(index, &view.measurement.detail);
-                Some(view.measurement.navigation.capture[index].handle())
             })));
         }
         row

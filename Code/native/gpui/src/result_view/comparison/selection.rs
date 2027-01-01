@@ -136,7 +136,9 @@ impl ComparisonView
         let height = self.viewport.bounds().size.height;
         let plot = comparison_plot(&self.pages.trace, unit, &self.chart.focus, marker, height);
         let chart = div().id("comparison-chart-area").anchor_scroll(Some(self.chart.anchor.clone()))
-            .w_full().min_w_0().child(plot)
+            .w_full().min_w_0().flex().flex_col().gap_1()
+            .when(self.has_record() && height < gpui::px(440.), |panel| panel.line_height(gpui::rems(17. / 16.)))
+            .child(plot).when(self.has_record(), |panel| panel.child(frame))
             .when(self.has_record(), |chart| chart.on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx|
             {
                 if let ClickEvent::Mouse(event) = event && let Some(area) = bounds.get()
@@ -149,7 +151,7 @@ impl ComparisonView
                     }
                 }
             })));
-        div().flex().flex_col().gap_1().child(chart).when(self.has_record(), |panel| panel.child(frame))
+        div().min_w_0().child(chart)
     }
 
     /// @brief 표의 기존 열 순서와 접근성 이름을 유지하고 클릭하면 같은 주파수의 그래프로 돌아간다.

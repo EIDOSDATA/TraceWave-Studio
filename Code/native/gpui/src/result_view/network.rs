@@ -2,7 +2,7 @@
 
 use gpui::{
     Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollHandle, Subscription, Window,
-    canvas, div, fill, point, prelude::*, px, rgb, size,
+    canvas, div, fill, point, prelude::*, px, rems, rgb, size,
 };
 use serde_json::Value;
 use std::cell::Cell;
@@ -44,6 +44,19 @@ fn chart_height(viewport: Pixels) -> Pixels
 fn comparison_height(viewport: Pixels) -> Pixels
 {
     chart_height(viewport).min(px(205.))
+}
+
+/// @brief 측정 기록을 지정한 비교는 원본 표본 번호와 복소 차이 두 줄을 추가로 노출한다.
+fn measured_height(viewport: Pixels) -> Pixels
+{
+    (viewport - px(210.)).clamp(px(96.), px(205.))
+}
+
+/// @brief 음수 부호와 소수 자릿수까지 포함한 눈금 열 너비를 앱 배율과 함께 바뀌는 rem으로 정한다.
+fn axis_rems(ticks: &[f64]) -> f32
+{
+    let length = ticks.iter().map(|&value| axis_number(value).len()).max().unwrap_or_default();
+    (length as f32 * 0.5 + 0.25).max(4.125)
 }
 
 pub(super) struct NetworkView
@@ -536,8 +549,9 @@ pub(super) fn comparison_plot(
     {
         "비교 B 공통 표본"
     };
+    let height = if marker.is_some() { measured_height(viewport) } else { comparison_height(viewport) };
     plot_series(points, unit, [Some("기준 A"), Some(right)],
-        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus), marker, comparison_height(viewport))
+        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus), marker, height)
 }
 
 pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
@@ -633,6 +647,7 @@ fn plot_series(
     });
     let horizontal_ticks = axis_ticks(a.horizontal);
     let vertical_ticks = vertical_ticks(vertical, height);
+    let axis_width = axis_rems(&vertical_ticks);
     let blue = rgb(0x0866d8);
     let orange = rgb(0xb46417);
     let chart = div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
@@ -658,19 +673,22 @@ fn plot_series(
                 a.paint_marker(window, bounds, frequency, value, rgb(0x654698).into());
             }
         }).size_full());
+    let compact_record = marked.is_some() && height < px(205.);
     let mut view = div().flex().flex_col().gap_2().when(height < px(205.), |panel| panel.gap_1())
+        .when(compact_record, |panel| panel.gap_0())
         .child(div().flex().flex_wrap().gap_4()
+            .when(compact_record, |legend| legend.gap_0().gap_x_2())
             .children(labels.into_iter().map(|(index, text)| div().text_color([blue, orange][index]).child(text)))
             .child(status(range_id, format!("크기 축 {range}"))));
     if focus.is_some()
     {
         view = view.child(div().flex().gap_1()
-            .child(div().w(px(50.)).flex_none().flex().flex_col().justify_between().py_2()
+            .child(div().w(rems(axis_width)).flex_none().flex().flex_col().justify_between().py_2()
                 .children(vertical_ticks.into_iter().rev().enumerate().map(|(index, value)| {
                     status(format!("{plot_id}-y-{index}"), axis_number(value)).text_xs().whitespace_nowrap()
                 })))
             .child(div().flex_1().min_w_0().child(chart)))
-            .child(div().ml(px(50.)).px_2().flex()
+            .child(div().ml(rems(axis_width + 0.25)).px_2().flex()
                 .when(horizontal_ticks.len() > 1, |axis| axis.justify_between())
                 .when(horizontal_ticks.len() == 1, |axis| axis.justify_center())
                 .children(horizontal_ticks.into_iter().enumerate().map(|(index, value)| {

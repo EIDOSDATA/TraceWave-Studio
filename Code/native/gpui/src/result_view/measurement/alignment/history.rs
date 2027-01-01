@@ -75,7 +75,7 @@ impl History
                     records.notice = None;
                     if array(&records.page["alignments"]).iter().any(|row| row["record_ref"] == history.reference)
                     {
-                        return Some(records.navigation.history[0].remember(&history.reference));
+                        return Some(records.navigation.alignment_history.remember(&history.reference));
                     }
                     records.entry_handle()
                 })));
@@ -176,7 +176,7 @@ pub(super) fn list(items: &Value, navigation: &Navigation, cx: &mut Context<Work
             }
             focus(next, window, cx);
         });
-        buttons = buttons.child(navigation.history[0].attach(&row["record_ref"], button));
+        buttons = buttons.child(navigation.alignment_history.attach(&row["record_ref"], button));
     }
     div().flex().flex_col().gap_2().when(!rows.is_empty(), |panel|
     {

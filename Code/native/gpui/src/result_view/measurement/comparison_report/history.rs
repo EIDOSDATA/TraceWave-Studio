@@ -126,7 +126,7 @@ pub(super) fn list(items: &Value, navigation: &Navigation, cx: &mut Context<Work
         let title = format!("{} 보고서 열기", text(&row["name"]));
         let button = named_control(format!("measurement-comparison-history-{index}"), title, 125 + index as isize);
         let button = trigger(button, cx, move |workspace, window, cx| open(workspace, &reference, window, cx));
-        buttons = buttons.child(navigation.history[1].attach(&row["record_ref"], button));
+        buttons = buttons.child(navigation.reports[index].track(button));
     }
     div().flex().flex_col().gap_2().when(!rows.is_empty(), |panel|
     {
@@ -177,16 +177,22 @@ fn back_to_list(workspace: &mut Workspace, window: &mut Window, cx: &mut Context
         {
             view.tab = Tab::Measurement;
             view.measurement.open(project, view.scope);
-            let listed = array(&view.measurement.page["comparisons"]).iter().any(|row| row["record_ref"] == history.reference);
-            if listed
+            if let Some(index) = report_position(&view.measurement.page["comparisons"], &history.reference)
+                && let Some(target) = view.measurement.navigation.reports.get(index)
             {
-                return Some(view.measurement.navigation.history[1].remember(&history.reference));
+                return Some(target.handle());
             }
             return view.measurement.entry_handle();
         }
         Some(report.prepare.clone())
     }).flatten();
     focus(next,window,cx);
+}
+
+/// @brief 보고서 순번이 바뀌면 고정한 생성 개정과 SHA까지 같은 항목으로만 돌아간다.
+fn report_position(rows: &Value, reference: &Value) -> Option<usize>
+{
+    array(rows).iter().position(|row| row["record_ref"] == *reference)
 }
 
 /// @brief 증거 탭도 디스크의 고정 보고서를 다시 확인하며 실패한 조회로 과거 표본을 덮지 않는다.
@@ -255,8 +261,21 @@ fn section(project: &Project, reference: &Value, section: &str, offset: usize) -
 #[cfg(test)]
 mod tests
 {
-    use super::page_target;
+    use super::{page_target, report_position};
     use serde_json::json;
+
+    /// @brief 같은 이름으로 저장한 보고서도 생성 개정과 해시가 다르면 복귀 대상으로 삼지 않는다.
+    #[test]
+    fn report_focus_uses_the_current_row_of_the_pinned_report()
+    {
+        let record = json!({"id":"a","revision_id":"b","sha256":"c"});
+        let original = json!({"record_ref":record});
+        let other = json!({"record_ref":{"id":"a","revision_id":"d","sha256":"c"}});
+        let changed = json!({"record_ref":{"id":"a","revision_id":"b","sha256":"e"}});
+        assert_eq!(report_position(&json!([original, other]), &record), Some(0));
+        assert_eq!(report_position(&json!([other, original]), &record), Some(1));
+        assert_eq!(report_position(&json!([other, changed]), &record), None);
+    }
 
     /// @brief 1,001개 표본과 60개 조건의 끝에는 이전 페이지가 남고 한 페이지뿐이면 섹션으로 돌아간다.
     #[test]

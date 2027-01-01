@@ -1,7 +1,7 @@
 //! @brief 종류가 같은 고정 원본의 크기 곡선을 각자의 실제 주파수에 그린다.
 
-use super::{Plot, axis_number, axis_ticks, chart_frame, comparison_height, status, vertical_ticks};
-use gpui::{Bounds, Div, FocusHandle, Pixels, Role, canvas, div, prelude::*, px, rgb};
+use super::{Plot, axis_number, axis_rems, axis_ticks, chart_frame, comparison_height, status, vertical_ticks};
+use gpui::{Bounds, Div, FocusHandle, Pixels, Role, canvas, div, prelude::*, px, rems, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -158,14 +158,16 @@ pub(in crate::result_view) fn overlay_plot(
             }
         }).size_full());
     let ticks = axis_ticks(horizontal);
+    let vertical = vertical_ticks(vertical, height);
+    let axis_width = axis_rems(&vertical);
     panel = panel.child(div().flex().gap_1()
-        .child(div().w(px(66.)).flex_none().flex().flex_col().justify_between().py_2()
-            .children(vertical_ticks(vertical, height).into_iter().rev().enumerate().map(|(index, value)|
+        .child(div().w(rems(axis_width)).flex_none().flex().flex_col().justify_between().py_2()
+            .children(vertical.into_iter().rev().enumerate().map(|(index, value)|
             {
                 status(format!("{id}-y-{index}"), axis_number(value)).text_xs().whitespace_nowrap()
             })))
         .child(div().flex_1().min_w_0().child(chart)));
-    panel.child(div().ml(px(70.)).px_2().flex()
+    panel.child(div().ml(rems(axis_width + 0.25)).px_2().flex()
         .when(ticks.len() > 1, |axis| axis.justify_between())
         .when(ticks.len() == 1, |axis| axis.justify_center())
         .children(ticks.into_iter().enumerate().map(|(index, value)|
