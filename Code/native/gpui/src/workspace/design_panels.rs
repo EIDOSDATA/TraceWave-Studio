@@ -192,14 +192,15 @@ impl Workspace
                 .when(self.selected.is_some(), |name| name.bg(rgb(0xe7effb)).font_weight(FontWeight::SEMIBOLD)))
             .when_some(line, |panel, line|
             {
+                let length = |mm| crate::core_display::drawing_length(unit.from_mm(mm), 4);
                 let point = |id: &'static str, title: &str, [x, y]: [f64; 2]|
                 {
-                    let x = unit.from_mm(x);
-                    let y = unit.from_mm(y);
-                    let summary = format!("{title}   X {x:.4}   Y {y:.4} {symbol}");
+                    let x = length(x);
+                    let y = length(y);
+                    let summary = format!("{title}   X {x}   Y {y} {symbol}");
                     let visible = if compact || summary.chars().count() > 31
                     {
-                        format!("{title} X   {x:.4} {symbol}\n{title} Y   {y:.4} {symbol}")
+                        format!("{title} X   {x} {symbol}\n{title} Y   {y} {symbol}")
                     }
                     else
                     {
@@ -210,9 +211,9 @@ impl Workspace
                 let value = |id: &'static str, text: String| label(id, text).px_2().text_size(px(13.)).text_color(rgb(INK));
                 panel.child(point("design-start", "시작", line.start_mm))
                     .child(point("design-end", "끝", line.end_mm))
-                    .child(value("design-width", format!("폭   {:.4} {symbol}", unit.from_mm(line.width_mm))))
+                    .child(value("design-width", format!("폭   {} {symbol}", length(line.width_mm))))
             })
-            .children(self.geometry_property_button(cx).map(|button| button.text_size(px(13.)).border_color(rgb(DIVIDER))))
+            .children(self.geometry_property_button(cx).map(|button| button.text_size(px(13.))))
     }
 
     /// @brief 선택한 패널 순서에서도 도면을 중앙에 두고 편집기와 결과의 폭을 보존한다.

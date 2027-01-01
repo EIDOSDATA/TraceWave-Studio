@@ -15,7 +15,14 @@ use command::Action;
 
 const BLUE: u32 = 0x1464ce;
 const INK: u32 = 0x20344c;
-const LINE: u32 = 0xc8d5e5;
+const LINE: u32 = 0x647b92;
+
+/// @brief 속성 편집과 도면 집중 단추에 초점을 되돌리면 밑줄과 짙은 테두리를 함께 표시한다.
+pub(super) fn panel_command(id: &'static str, name: &'static str, order: isize) -> Stateful<Div>
+{
+    super::named_control_frame(id, name, order).border_color(rgb(LINE))
+        .focus(|style| style.border_color(rgb(0x0b2545)).bg(rgb(0xdceaf8)).underline())
+}
 
 /// @brief 포인터와 접근성 실행이 편집 상태와 현재 선택을 똑같이 검사하도록 연결한다.
 fn bind(button: Stateful<Div>, action: Action, cx: &mut Context<Workspace>) -> Stateful<Div>

@@ -2,7 +2,7 @@
 
 use super::{PAGE_SIZE, Workspace};
 use crate::workspace::{FocusTarget, object_name::menu};
-use gpui::{Context, Div, Window, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, Window, div, prelude::*};
 use uuid::Uuid;
 
 /// @brief 페이지에 보이는 행의 초점만 보관하고 대상 ID는 매번 새 목록에서 읽는다.
@@ -22,6 +22,19 @@ impl EntityRows
 
 impl Workspace
 {
+    /// @brief 도형에 종속된 초점만 대상 ID를 기록한다. 도면과 확대 도구는 선택이 바뀌어도 같은 명령이다.
+    pub(in crate::workspace) fn board_focus_subject(&self, focus: &FocusHandle) -> Option<Uuid>
+    {
+        if self.geometry_property_focus.as_ref() == Some(focus)
+        {
+            return self.selected;
+        }
+        let slot = self.entity_focus.as_ref()?.handles.iter().position(|row| &row.handle() == focus)?;
+        let entities = self.drawing.visible_entities(&self.visibility);
+        let (_, rows, _, _) = super::entity_page(entities, self.selected);
+        rows.get(slot).copied()
+    }
+
     /// @brief 메뉴를 열어도 도면에서 이미 선택한 도체와 검사 위치를 변경하지 않는다.
     pub(super) fn entity_rows(&self, start: usize, rows: Vec<Uuid>, cx: &mut Context<Self>) -> Div
     {

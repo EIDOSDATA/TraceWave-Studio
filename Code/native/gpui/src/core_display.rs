@@ -52,6 +52,21 @@ pub(crate) fn coordinate_text(value: f64) -> String
     value.to_string()
 }
 
+/// @brief 도면 요약과 속성에 같은 길이를 표시한다. 단위 환산의 부동소수점 오차만 허용한다.
+pub(crate) fn drawing_length(value: f64, minimum_places: usize) -> String
+{
+    let tolerance = 2. * f64::EPSILON * value.abs();
+    for places in minimum_places..=12
+    {
+        let shown = format!("{value:.places$}");
+        if shown.parse::<f64>().is_ok_and(|parsed| (parsed - value).abs() <= tolerance)
+        {
+            return shown;
+        }
+    }
+    value.to_string()
+}
+
 /// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.
 pub(crate) fn unit_caption(unit: LengthDisplayUnit) -> (&'static str, &'static str)
 {

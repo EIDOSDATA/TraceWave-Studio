@@ -59,12 +59,6 @@ impl Toolbar
         self.target(action).track(button).flex_none()
     }
 
-    /// @brief 도면 집중을 시작한 키보드 위치가 막대 안에 있는 경우에만 복귀 대상으로 취급한다.
-    pub(in crate::workspace) fn focused(&self, window: &Window) -> Option<FocusHandle>
-    {
-        self.targets.iter().map(FocusTarget::handle).find(|handle| handle.is_focused(window))
-    }
-
     /// @brief 도형 편집을 종료한 뒤 원래 누른 선 또는 원호 단추로 복귀한다.
     pub(in crate::workspace) fn creation(&self, tool: Tool) -> FocusHandle
     {

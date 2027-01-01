@@ -14,6 +14,28 @@ fn coordinates_keep_small_differences()
     }
 }
 
+/// @brief 세 단위로 읽은 좌표와 폭이 요약과 속성에서 같아야 하며, 환산 잡음은 긴 숫자로 늘리지 않는다.
+#[test]
+fn selection_coordinates_and_width_agree_in_each_display_unit()
+{
+    use tracewave_core::LengthDisplayUnit;
+
+    for unit in LengthDisplayUnit::CHOICES
+    {
+        for meters in [0.018250135, 0.007250091, 0.016250129, 0.008500096, 0.000200123, -1.25e-14]
+        {
+            let original = meters * 1000.;
+            let display = unit.from_mm(original);
+            let read = |places| super::drawing_length(display, places).parse::<f64>().unwrap();
+            assert_eq!(read(3), read(4));
+            assert!((unit.to_mm(read(4)) - original).abs() <= original.abs() * 4. * f64::EPSILON);
+        }
+    }
+    assert_eq!(super::drawing_length(0.026000000000000002 * 1000., 4), "26.0000");
+    assert_eq!(super::drawing_length(0.018250135, 3), "0.018250135");
+    assert_eq!(super::drawing_length(0., 3), "0.000");
+}
+
 /// @brief 키와 표제가 모두 일치할 때만 표시 이름을 바꾼다.
 #[test]
 fn caption_requires_both_key_and_title()

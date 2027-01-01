@@ -686,8 +686,9 @@ impl Workspace
             let label = if name == identifier {identifier} else {format!("{name} · {identifier}")};
             match line
             {
-                Some(line) => format!("{label} · X {:.3} → {:.3} {symbol}",
-                    unit.from_mm(line.start_mm[0]), unit.from_mm(line.end_mm[0])),
+                Some(line) => format!("{label} · X {} → {} {symbol}",
+                    crate::core_display::drawing_length(unit.from_mm(line.start_mm[0]), 3),
+                    crate::core_display::drawing_length(unit.from_mm(line.end_mm[0]), 3)),
                 None => label,
             }
         });
@@ -716,20 +717,23 @@ impl Workspace
         let key_hint = self.board_edit.key_hint(window, &mut description, self.can_type_geometry_coordinate());
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
         let action_bar = self.drawing_tools(cx);
+        let area = div().w_full().relative();
+        let (height, area) = self.board_focus.fit_height(height, area, cx);
 
         div().w_full().min_w_0().flex().flex_col().gap_2()
+            .when(window.viewport_size().height < px(800.), |column| column.gap_1())
             .when(self.board_focus.active, |column| column.flex_1().min_h(px(350.)))
             .child(div().flex().items_center().justify_between().gap_2().min_w_0().flex_none()
                 .child(section_title(format!("{board_title} · {symbol}")).min_w_0().truncate())
                 .children(key_hint)
                 .when_some(self.board_view_button(cx), |row, button| row.child(button)))
             .child(action_bar)
-            .child(div().w_full().relative()
-                .when(self.board_focus.active, |area| area.flex().flex_col().flex_1().min_h(px(210.)))
+            .child(area
+                .when(self.board_focus.active, |area| area.flex().flex_col().flex_1().min_h(height))
                 .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(description)
                 .w_full().h(height).overflow_hidden()
-                .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
+                .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(height))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .map(|board| self.board_edit.track_canvas(board, cx))
                 .when(self.board_edit.is_panning(), |board| board.cursor(gpui::CursorStyle::ClosedHand))
@@ -847,7 +851,7 @@ impl Workspace
         let editable = !self.design_is_editing() && self.project.head() == self.project.saved_revision()
             && self.selected.is_some();
         self.geometry_property_focus.as_ref().filter(|_| editable).map(|focus| {
-            let button = named_control_frame("open-geometry-properties", "속성 편집", 46)
+            let button = board_tools::panel_command("open-geometry-properties", "속성 편집", 46)
                 .flex().items_center().gap(px(5.))
                 .child(crate::tool_icons::icon(crate::tool_icons::Icon::Edit, cx)).child("속성 편집");
             crate::tool_icons::hint(button, "속성 편집", "선택한 도형의 이름과 편집 가능한 치수를 확인합니다.", None)
@@ -991,6 +995,7 @@ impl Render for Workspace
             .id("project-workspace").accessibility_id("project-workspace")
             .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_2().p_2()
+            .when(self.pane == Pane::Design && viewport.height < px(800.), |view| view.gap_1().p_1())
             .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy | Pane::StudyProgress | Pane::Jobs),
                 |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
