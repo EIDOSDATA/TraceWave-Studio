@@ -98,9 +98,10 @@ impl Workspace
                 {
                     pending.return_focus = focus;
                 }
-                if let Some(band) = &self.target_band && band.draft.is_some()
+                if let Some(band) = &self.target_band && let Some(draft) = &band.draft
                 {
-                    Err(band.edit_error.clone().unwrap_or_else(|| "목표 입력을 확인하십시오.".to_owned()))
+                    Err(band.edit_error.clone().or_else(|| draft.criterion_error(cx))
+                        .unwrap_or_else(|| "목표 입력을 확인하십시오.".to_owned()))
                 }
                 else
                 {

@@ -189,10 +189,7 @@ fn criteria(raw: &Value) -> Result<()>
         }
         let value = limit["value"].as_f64().filter(|value| value.is_finite())
             .ok_or_else(|| Error::at_path("E_SCHEMA","목표 한계는 유한 float64 또는 미정이어야 합니다.",&key))?;
-        if value > metric.maximum || metric.minimum.is_some_and(|minimum| value < minimum)
-        {
-            return Err(Error::at_path("E_SCHEMA","목표 한계가 지표의 허용 범위를 벗어났습니다.",&key));
-        }
+        super::criterion_limits::check_range(metric, value, &key)?;
     }
     Ok(())
 }

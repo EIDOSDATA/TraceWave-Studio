@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 
 mod editor;
+mod feedback;
 mod navigation;
 mod table;
 
@@ -95,6 +96,7 @@ struct CriterionDraft
     choices: [FocusHandle; 3],
     anchor: ScrollAnchor,
     _scroll_focus: [Subscription; 4],
+    _watch: Subscription,
 }
 
 pub(super) struct CriteriaDraft
@@ -102,6 +104,7 @@ pub(super) struct CriteriaDraft
     target_name: String,
     metrics: [CriterionDraft; METRICS.len()],
     rejected_metric: Option<usize>,
+    checked: bool,
     pub(super) actions_anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
@@ -123,9 +126,13 @@ impl CriteriaDraft
         }
     }
 
-    /// @brief 첫 번째 바뀐 기준의 직접 값 또는 현재 상태 선택으로 돌아간다.
+    /// @brief 남아 있는 오류가 있으면 해당 수치로, 없으면 처음 바꾼 한계나 지정 방식으로 돌아간다.
     pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
     {
+        if let Some(focus) = self.invalid_focus(cx)
+        {
+            return focus;
+        }
         let draft = self.metrics.iter().find(|draft|
         {
             draft.mode != draft.initial_mode || (draft.mode == Mode::Value && draft.input.read(cx).value().trim() != draft.initial_value)
@@ -166,7 +173,12 @@ impl CriteriaDraft
                     scroll_focus(&input_focus, &anchor, window, cx)
                 }
             });
-            CriterionDraft { mode, initial_mode: mode, initial_value, operator, unit, input, choices, anchor, _scroll_focus: scroll_focus }
+            let watch = cx.observe(&input, |_, _, cx| cx.notify());
+            CriterionDraft
+            {
+                mode, initial_mode: mode, initial_value, operator, unit, input, choices, anchor,
+                _scroll_focus: scroll_focus, _watch: watch,
+            }
         });
         let actions_anchor = ScrollAnchor::for_handle(scroll);
         let scroll_focus = scroll_focus(reason, &actions_anchor, window, cx);
@@ -176,6 +188,7 @@ impl CriteriaDraft
             target_name: text(field(fields, "name")).to_owned(),
             metrics,
             rejected_metric: None,
+            checked: false,
             actions_anchor,
             _scroll_focus: scroll_focus,
         }

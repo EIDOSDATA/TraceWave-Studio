@@ -184,7 +184,7 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, &mut alert, cx),
             BandFields::Samples(samples) => samples.render(&mut alert, cx),
-            BandFields::Criteria(criteria) => criteria.render(cx),
+            BandFields::Criteria(criteria) => criteria.render(error.is_some(), cx),
             BandFields::Conditions(conditions) => conditions.render(cx),
             BandFields::Observation(observation) => observation.render(cx),
             BandFields::Rename(name) => div().flex().flex_col().gap_2()
@@ -436,7 +436,10 @@ impl Workspace
             {
                 let focus = reason.read(cx).focus.clone();
                 let criteria = CriteriaDraft::new(fields, &focus, self.scroll.clone(), window, cx);
-                (BandFields::Criteria(criteria), band.criteria_focus.clone())
+                // 좁은 창에서는 저장 목표 목록 아래로 내려간 복귀 단추를 새 배치에서 드러낸다.
+                let button = band.criteria_focus.clone();
+                band.criteria_reveal.get_or_insert_with(|| crate::workspace::FocusTarget::for_input(button.clone(), window, cx));
+                (BandFields::Criteria(criteria), button)
             }
             BandEdit::Conditions =>
             {
@@ -524,7 +527,16 @@ impl Workspace
         {
             return None;
         };
-        let result = draft.changes(cx).and_then(|(values, reason)|
+        let changes = draft.changes(cx);
+        if changes.is_ok() && let Some(focus) = draft.criteria_mut().and_then(|criteria| criteria.check_limits(cx))
+        {
+            draft.rejected = None;
+            band.edit_error = None;
+            focus.focus(window, cx);
+            cx.notify();
+            return Some(focus);
+        }
+        let result = changes.and_then(|(values, reason)|
         {
             match draft.target
             {

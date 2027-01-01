@@ -67,19 +67,36 @@ fn field_message(error: &str, path: &str, index: Option<usize>) -> String
     format!("{prefix}{message}")
 }
 
+/// @brief 확인창과 편집 화면에서 같은 원본 진단 경로를 사용한다.
+fn field_path(error: &Error) -> &str
+{
+    match error
+    {
+        Error::FieldContext { path, .. } => *path,
+        Error::Diagnostic { details, .. } => details["field_path"].as_str().unwrap_or_default(),
+        _ => "",
+    }
+}
+
 impl BandDraft
 {
+    /// @brief 별도 하단 안내가 없는 성능 기준 오류도 확인창에서 지표와 거절 이유를 함께 읽는다.
+    pub(in crate::workspace::target_band) fn criterion_error(&self, cx: &Context<Workspace>) -> Option<String>
+    {
+        let BandFields::Criteria(criteria) = &self.fields else
+        {
+            return None;
+        };
+        let error = criteria.first_error(cx)?;
+        Some(field_message(&error.to_string(), field_path(&error), None))
+    }
+
     /// @brief 표본 목록 진단에 한해서만 원래 개정과 적용 요청으로 오류 행을 찾는다.
     pub(super) fn correct_input(
         &mut self, project: &tracewave_core::Project, error: &Error, window: &mut Window, cx: &mut Context<Workspace>,
     ) -> (Option<FocusHandle>, String)
     {
-        let path = match error
-        {
-            Error::FieldContext { path, .. } => *path,
-            Error::Diagnostic { details, .. } => details["field_path"].as_str().unwrap_or_default(),
-            _ => "",
-        };
+        let path = field_path(error);
         let message = error.to_string();
         if path == "reason" && self.reason.read(cx).value().trim().is_empty()
         {
@@ -195,6 +212,21 @@ mod tests
         assert_eq!(super::field_message(range, "band.reference.value", None), range);
         assert_eq!(frequency_index("band.reference.unit"), Some(2));
         assert_eq!(frequency_index("sampling.explicit"), None);
+    }
+
+    /// @brief 확인창에서 실제 한계 거절 메시지의 코드와 지표 이름, 판정 이유를 모두 유지한다.
+    #[test]
+    fn criterion_review_preserves_the_rejected_metric_and_reason()
+    {
+        for (metric, value, expected) in [
+            ("s11_db", "0.125", "E_SCHEMA S11 한계 · 목표 한계가 지표의 허용 범위를 벗어났습니다."),
+            ("fractional_bandwidth", "2.01", "E_SCHEMA 비대역폭 한계 · 목표 한계가 지표의 허용 범위를 벗어났습니다."),
+            ("radiation_efficiency", "NaN", "E_UNIT 방사 효율 한계 · 유한한 숫자를 입력하십시오."),
+        ]
+        {
+            let error = tracewave_core::Project::check_desktop_criterion_value(metric, value).unwrap_err();
+            assert_eq!(super::field_message(&error.to_string(), super::field_path(&error), None), expected);
+        }
     }
 
     /// @brief 별도 입력인 표본 개수나 관측 주파수를 대역 주파수로 처리하지 않는다.

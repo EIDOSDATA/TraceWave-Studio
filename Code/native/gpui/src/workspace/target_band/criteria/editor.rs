@@ -61,7 +61,7 @@ impl CriterionDraft
     }
 
     /// @brief 수치 입력을 숨겨도 미정과 지정하지 않은 상태는 서로 다른 설명으로 표시한다.
-    fn row(&self, index: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    fn row(&self, index: usize, alert: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let (metric, title) = METRICS[index];
         let unit = if self.unit == "1"
@@ -88,7 +88,7 @@ impl CriterionDraft
         let field = div().min_w_0().flex_basis(rems(14.)).flex_grow(2.);
         let current = match self.mode
         {
-            Mode::Value => field.child(self.input.clone()),
+            Mode::Value => field.flex().flex_col().gap_1().child(self.input.clone()).children(alert),
             Mode::Absent => field.child(label(format!("target-criteria-usage-{metric}"),
                 "이 지표를 평가 기준에서 제외합니다.".to_owned())),
             Mode::Missing => field.child(label(format!("target-criteria-usage-{metric}"),
@@ -105,12 +105,16 @@ impl CriterionDraft
 impl CriteriaDraft
 {
     /// @brief 지정 방식을 바꿀 때도 대상과 조작 안내를 편집 영역 위에 유지한다.
-    pub(in crate::workspace::target_band) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::workspace::target_band) fn render(&self, has_banner: bool, cx: &mut Context<Workspace>) -> Div
     {
+        let issues = self.issues(cx);
         div().w_full().flex().flex_col()
             .child(div().flex().flex_wrap().justify_between().gap_2().p_2().bg(rgb(0xe4ebf3))
                 .child(label("target-criteria-edit-target", format!("선택 목표 · {}", self.target_name)))
                 .child(label("target-criteria-edit-keys", "방향키로 지정 방식 선택 · Tab으로 다음 항목 이동".to_owned())))
-            .children(self.metrics.iter().enumerate().map(|(index, draft)| draft.row(index, cx)))
+            .children(self.metrics.iter().enumerate().map(|(index, draft)|
+            {
+                draft.row(index, issues.alert(index, has_banner, &draft.unit), cx)
+            }))
     }
 }

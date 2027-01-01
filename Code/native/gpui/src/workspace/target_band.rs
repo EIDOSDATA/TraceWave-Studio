@@ -60,6 +60,7 @@ pub(super) struct TargetBandView
     rename_focus: FocusHandle,
     remove_focus: FocusHandle,
     criteria_focus: FocusHandle,
+    criteria_reveal: Option<crate::workspace::FocusTarget>,
     conditions_focus: FocusHandle,
     observation_focus: FocusHandle,
     constraints_focus: FocusHandle,
@@ -91,7 +92,7 @@ impl TargetBandView
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
-            criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
+            criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true), criteria_reveal: None,
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
             observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None,
@@ -210,7 +211,8 @@ impl TargetBandView
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Conditions, window, cx))))
                 .child(control("target-observation-edit", "방사 관측 편집", 104).track_focus(&self.observation_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Observation, window, cx))))
-                .child(self.constraints_button(cx));
+                .child(self.constraints_button(cx))
+                .when_some(self.criteria_reveal.as_ref(), |actions, target| target.track_first_child(actions, false));
             let details = div().w_full().flex().flex_col().gap_2().child(edit).child(self.render_criteria(report, fields))
                 .child(self.render_conditions(fields)).child(self.render_observation(report, fields));
             return self.edit_status(panel).child(self.overview(report, width, details, cx));
