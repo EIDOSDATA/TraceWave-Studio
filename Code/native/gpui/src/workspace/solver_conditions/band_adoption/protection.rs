@@ -16,11 +16,18 @@ fn departure_warning(name: Option<&str>) -> Option<&'static str>
     }
 }
 
+/// @brief 거절된 이름을 직접 고쳤을 때만 이전 안내를 해제한다.
+pub(super) fn name_changed(previous: Option<&str>, current: Option<&str>) -> bool
+{
+    current.is_some() && current != previous
+}
+
 impl AdoptionDraft
 {
     /// @brief 입력란과 비교 원문을 그대로 두고 같은 양식에서 이탈 사유를 알린다.
     pub(super) fn warn(&mut self, message: &str, window: &mut Window, cx: &mut Context<Workspace>)
     {
+        self.rejected_name = self.name.read(cx).committed_value().map(str::to_owned);
         self.error = Some(message.to_owned());
         self.focus(window, cx);
         cx.notify();
@@ -58,6 +65,17 @@ impl Workspace
 mod tests
 {
     use super::{COMPOSING, departure_warning};
+
+    /// @brief 같은 이름의 재입력과 조합 중인 이름은 교정으로 처리하지 않는다.
+    #[test]
+    fn name_correction_is_committed_and_different()
+    {
+        use super::name_changed;
+        let rejected = Some("검수 직접 25점");
+        assert!(!name_changed(rejected, None));
+        assert!(!name_changed(rejected, rejected));
+        assert!(name_changed(rejected, Some("목표 등간격 21점")));
+    }
 
     /// @brief 이름이 비어 있을 때만 초안을 닫고 확정 전 조합은 별도로 안내한다.
     #[test]

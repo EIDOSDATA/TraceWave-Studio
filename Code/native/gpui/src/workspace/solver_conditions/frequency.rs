@@ -44,6 +44,13 @@ impl FrequencyView
         self.entries.clear();
     }
 
+    /// @brief 다른 탭에서 되돌아오면 원래 표본만 유지하고 지난 표의 요청은 무효화한다.
+    pub(super) fn leave(&mut self)
+    {
+        self.cursor = self.cursor.renew();
+        self.entries.clear();
+    }
+
     pub(super) fn render(&self, condition: &Value, target: &TargetComparison, history: &HistoricalComparison,
         cx: &mut Context<Workspace>) -> Div
     {

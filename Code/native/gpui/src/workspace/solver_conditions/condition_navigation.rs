@@ -107,6 +107,11 @@ impl Workspace
         }
         if let Some(view) = &mut self.conditions
         {
+            if view.section == Section::Frequency && section != Section::Frequency
+            {
+                view.frequency.leave();
+                view.target_comparison.expire();
+            }
             view.section = section;
             self.scroll.set_offset(Default::default());
             view.focus.focus(window, cx);

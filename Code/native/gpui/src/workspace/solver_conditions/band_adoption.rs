@@ -67,7 +67,9 @@ pub(super) struct AdoptionDraft
     name: Entity<Note>,
     anchor: ScrollAnchor,
     _scroll: Subscription,
+    _watch: Subscription,
     error: Option<String>,
+    rejected_name: Option<String>,
 }
 
 impl AdoptionDraft
@@ -80,7 +82,26 @@ impl AdoptionDraft
         let anchor = ScrollAnchor::for_handle(scroll.clone());
         let focus = name.read(cx).focus.clone();
         let reveal = scroll_focus(&focus, &anchor, window, cx);
-        Self { revision, condition, source, kind, command: Uuid::new_v4(), name, anchor, _scroll: reveal, error: None }
+        let command = Uuid::new_v4();
+        let watch = cx.observe(&name, move |workspace, name, cx|
+        {
+            let Some(view) = &mut workspace.conditions else { return };
+            let slot = match kind
+            {
+                AdoptionKind::Target => &mut view.target_comparison.draft,
+                AdoptionKind::Executed => &mut view.historical.draft,
+            };
+            if let Some(draft) = slot.as_mut().filter(|draft| draft.command == command)
+                && draft.error.is_some()
+                && protection::name_changed(draft.rejected_name.as_deref(), name.read(cx).committed_value())
+            {
+                draft.error = None;
+                draft.rejected_name = None;
+                cx.notify();
+            }
+        });
+        Self { revision, condition, source, kind, command, name, anchor, _scroll: reveal,
+            _watch: watch, error: None, rejected_name: None }
     }
 
     /// @brief 안내 문구로 배치가 바뀌거나 이미 이름을 편집 중이어도 입력 위치를 다시 표시한다.

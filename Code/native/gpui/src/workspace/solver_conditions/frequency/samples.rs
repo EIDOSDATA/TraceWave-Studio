@@ -22,6 +22,15 @@ pub(super) struct Cursor
     token: Uuid,
 }
 
+impl Cursor
+{
+    /// @brief 탭을 떠나도 사용자가 선택한 순번은 그대로 두고 표시된 명령의 유효 기간만 끝낸다.
+    pub(super) fn renew(self) -> Self
+    {
+        Self::new(self.index)
+    }
+}
+
 impl FrequencyView
 {
     /// @brief 표본이 있는 조건만 탐색할 수 있다. 원문과 표시용 단위 변환을 분리한다.

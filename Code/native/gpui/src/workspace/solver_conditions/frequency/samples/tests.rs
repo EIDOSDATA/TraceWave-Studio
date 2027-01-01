@@ -56,3 +56,17 @@ fn sample_actions_check_condition_and_original_cursor()
         assert_eq!(source.destination(id, cursor, 26, command), None);
     }
 }
+
+/// @brief 조건 탭을 왕복한 뒤 번호와 총 표본 수가 같더라도 떠나기 전의 요청은 거절한다.
+#[test]
+fn reopening_the_frequency_tab_keeps_the_index_but_expires_the_table()
+{
+    let id = Uuid::new_v4();
+    let cursor = Cursor::new(12);
+    let source = Source { condition: id, cursor, total: 25 };
+    let restored = cursor.renew();
+    assert_eq!(restored.index, 12);
+    assert_eq!(source.destination(id, restored, 25, Command::Row(13)), None);
+    let current = Source { cursor: restored, ..source };
+    assert_eq!(current.destination(id, restored, 25, Command::Row(13)), Some(13));
+}
