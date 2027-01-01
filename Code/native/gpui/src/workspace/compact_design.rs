@@ -6,9 +6,9 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 
-use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Role, ScrollAnchor, Size, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, Pixels, Role, ScrollAnchor, Size, Stateful, Window, div, prelude::*, px, rgb};
 
-use super::{Pane, Workspace};
+use super::{FocusTarget, Pane, Workspace};
 pub(super) use reveal::tracked_input;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub(super) struct CompactDesign
 {
     active: bool,
     panel: SidePanel,
-    tabs: Option<[FocusHandle; 2]>,
+    tabs: Option<[FocusTarget; 2]>,
     tab_visit: tabs::TabVisit,
     stacked: bool,
     reveal_sidebar: bool,
@@ -99,13 +99,13 @@ impl Workspace
         design.active = compact_width(width, previous);
         if design.active
         {
-            design.tabs.get_or_insert_with(|| [28, 29].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
+            design.tabs.get_or_insert_with(|| [28, 29].map(|index| FocusTarget::new(index, window, cx)));
             if !previous && design.fields.is_focused(window)
             {
                 design.show_properties();
             }
         }
-        else if previous && self.pane == Pane::Design && design.tabs.iter().flatten().any(|tab| tab.is_focused(window))
+        else if previous && self.pane == Pane::Design && design.tabs.iter().flatten().any(|tab| tab.handle().is_focused(window))
         {
             if let Some(focus) = &self.design_tab_focus
             {

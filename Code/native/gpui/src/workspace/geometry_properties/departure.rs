@@ -35,7 +35,7 @@ impl GeometryProperties
         }
         else if self.stage.applied()
         {
-            self.apply_focus.clone()
+            self.apply_focus.handle()
         }
         else
         {

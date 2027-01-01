@@ -70,7 +70,7 @@ impl CompactDesign
     /// @brief 두 탭의 초점 핸들이 모두 직전 프레임의 화면에 있었는지 확인한다.
     fn tabs_visible(&self, window: &Window) -> bool
     {
-        self.tabs.as_ref().is_some_and(|handles| handles.iter().all(|tab| tab.is_rendered(window)))
+        self.tabs.as_ref().is_some_and(|targets| targets.iter().all(|tab| tab.handle().is_rendered(window)))
     }
 
     /// @brief 보조 패널의 도구와 탭 높이를 분리하고 현재 탭을 밑줄과 선택 상태로 표시한다.
@@ -94,9 +94,9 @@ impl CompactDesign
                 view.select_compact_panel(visit, panel, window, cx);
             });
             // 두 탭 모두 직접 선택할 수 있지만 Tab 이동은 현재 패널에서 한 번만 멈춘다.
-            let handle = focus.clone().tab_stop(selected);
-            tabs = tabs.child(control_frame_base(id, title, index).role(Role::Tab).track_focus(&handle)
-                .aria_selected(selected).min_w_0().flex_1().rounded(px(0.)).text_center().text_sm()
+            let handle = focus.handle().tab_stop(selected);
+            let button = control_frame_base(id, title, index).role(Role::Tab).track_focus(&handle)
+                .aria_selected(selected).min_w_0().w_full().rounded(px(0.)).text_center().text_sm()
                 .border_b_2().border_color(rgb(0xf5f8fc)).text_color(rgb(0x20344c)).py_2()
                 .when(selected, |tab| tab.bg(rgb(0xffffff)).border_color(rgb(0x1464ce))
                     .font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x1157b3)))
@@ -115,7 +115,9 @@ impl CompactDesign
                     {
                         cx.stop_propagation();
                     }
-                })));
+                }));
+            // 끝점에서 탭으로 초점만 옮겨도 선택하기 전에 탭을 작업 영역으로 되돌린다.
+            tabs = tabs.child(focus.track_input(button).flex_1());
         }
         tabs
     }

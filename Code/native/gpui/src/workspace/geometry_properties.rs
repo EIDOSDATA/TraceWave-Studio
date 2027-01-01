@@ -53,7 +53,8 @@ pub(super) struct GeometryProperties
     stage: Stage,
     source: Option<source::SourceView>,
     source_entry: FocusTarget,
-    apply_focus: FocusHandle,
+    apply_focus: FocusTarget,
+    cancel_focus: FocusTarget,
 }
 
 impl GeometryProperties
@@ -109,7 +110,8 @@ impl GeometryProperties
             revision, geometry, command: Uuid::new_v4(), controls: Controls::new(revision), caption, provenance, fields,
             from_problem: requested.is_some(), coordinate_origin: None, stage: Stage::Editing, source: None,
             source_entry: FocusTarget::new(68, window, cx),
-            apply_focus: cx.focus_handle().tab_index(66).tab_stop(true),
+            apply_focus: FocusTarget::new(66, window, cx),
+            cancel_focus: FocusTarget::new(67, window, cx),
         }
     }
 

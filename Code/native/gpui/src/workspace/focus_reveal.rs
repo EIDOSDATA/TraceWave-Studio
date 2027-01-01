@@ -318,6 +318,31 @@ mod tests
         assert_eq!(group_region(&parts, px(400.), |items| items.first()), Some(selected));
     }
 
+    /// @brief 144 DPI의 좌우 배치에서 끝점 Y를 편집한 뒤 위로 사라진 탐색 탭을 표시한다.
+    #[test]
+    fn compact_tab_focus_recovers_both_tabs_above_the_endpoint()
+    {
+        let top = px(270. + 9.);
+        let bottom = px(1314. - 9.);
+        let y = px(-86.);
+        let height = px(64.);
+        let dy = offset_delta(top, bottom, y, y + height);
+        assert_eq!(y + dy, top);
+        assert_eq!(offset_delta(top, bottom, y + dy, y + height + dy), px(0.));
+    }
+
+    /// @brief 세로 배치의 취소 단추가 도크 뒤로 사라지면 끝점 Y와 단추가 함께 보이도록 한다.
+    #[test]
+    fn property_cancel_reveals_the_action_while_retaining_the_last_coordinate()
+    {
+        let top = px(444. + 9.);
+        let bottom = px(1134. - 9.);
+        let dy = offset_delta(top, bottom, px(1139.), px(1185.));
+        assert_eq!(dy, px(-60.));
+        assert_eq!(px(1185.) + dy, bottom);
+        assert_eq!(offset_delta(top, bottom, px(1037.) + dy, px(1124.) + dy), px(0.));
+    }
+
     /// @brief 잘린 검색 입력과 직전에 적용한 조건이 함께 드러나도록 여백까지 복원한다.
     #[test]
     fn event_query_reveals_the_edited_text_and_applied_condition()

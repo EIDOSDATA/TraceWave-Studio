@@ -44,7 +44,7 @@ impl Controls
         workspace.pane == Pane::Design && !workspace.has_input_review()
             && workspace.geometry_properties.as_ref().is_some_and(|editor|
             {
-                editor.controls == self && editor.source.is_none() && editor.apply_focus.is_rendered(window)
+                editor.controls == self && editor.source.is_none() && editor.apply_focus.handle().is_rendered(window)
             })
     }
 
@@ -100,13 +100,13 @@ impl GeometryProperties
     pub(super) fn editor_actions(&self, cx: &mut Context<Workspace>) -> Div
     {
         let title = self.stage.action();
-        let apply = control("apply-geometry-properties", title, 66).track_focus(&self.apply_focus);
+        let apply = control("apply-geometry-properties", title, 66);
         div().flex().flex_wrap().gap_2()
-            .child(self.controls.bind(apply, cx, Workspace::save_geometry_properties))
+            .child(self.apply_focus.track(self.controls.bind(apply, cx, Workspace::save_geometry_properties)))
             .when(!self.stage.applied(), |actions|
             {
                 let cancel = control("cancel-geometry-properties", "취소", 67);
-                actions.child(self.controls.bind(cancel, cx, Workspace::cancel_geometry_properties))
+                actions.child(self.cancel_focus.track(self.controls.bind(cancel, cx, Workspace::cancel_geometry_properties)))
             })
             .when(!self.from_problem, |actions|
             {
