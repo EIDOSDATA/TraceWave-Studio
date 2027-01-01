@@ -15,6 +15,21 @@ fn palette(colors: Option<SystemColors>) -> [(u32, u32); 3]
     SAMPLES.map(|(_, _, _, text, fill)| colors.map_or((text, fill), |value| (value.foreground, value.background)))
 }
 
+/// @brief 기호는 상태명과 함께 두고 좁은 창에서도 마지막 어절은 통째로 다음 줄에 놓는다.
+fn status_phrases(symbol: &str, caption: &'static str, hide_symbols: bool) -> (String, &'static str)
+{
+    let (start, end) = caption.rsplit_once(' ').unwrap_or((caption, ""));
+    let first = if hide_symbols
+    {
+        start.to_owned()
+    }
+    else
+    {
+        format!("{symbol}  {start}")
+    };
+    (first, end)
+}
+
 impl PreferencesView
 {
     /// @brief 초안에만 적용한 배율을 본문 예시에 사용하고 실제 앱 배율은 적용 시점에 갱신한다.
@@ -46,18 +61,13 @@ impl PreferencesView
             .child(self.controls.track(4, title))
             .children(SAMPLES.iter().zip(samples).map(|(&(id, symbol, caption, _, _), (foreground, background))|
             {
-                let visible = if self.draft.hide_status_symbols
-                {
-                    caption.to_owned()
-                }
-                else
-                {
-                    format!("{symbol}  {caption}")
-                };
+                let (first, last) = status_phrases(symbol, caption, self.draft.hide_status_symbols);
                 div().id(id).accessibility_id(id).role(Role::Label).aria_label(caption).aria_value(caption)
                     .text_size(px(size)).px_1().py(px(2.)).border_1().border_color(rgb(foreground))
                     .text_color(rgb(foreground)).bg(rgb(background))
-                    .child(visible)
+                    .flex().flex_wrap().gap_x(px(size * 0.28))
+                    .child(div().flex_none().max_w_full().child(first))
+                    .when(!last.is_empty(), |row| row.child(div().flex_none().max_w_full().child(last)))
             }))
             .child(self.controls.track_preview(5, focus_sample(self.draft, colors, selection), details))
     }
@@ -110,6 +120,22 @@ fn trace_sample(text: u32) -> Stateful<Div>
 mod tests
 {
     use super::*;
+
+    /// @brief 기호 전환과 줄바꿈 뒤에도 접근성 이름의 어절과 순서를 유지한다.
+    #[test]
+    fn preview_keeps_each_status_ending_whole_with_or_without_symbols()
+    {
+        for ((_, symbol, caption, _, _), ending) in SAMPLES.into_iter().zip(["마쳤습니다", "필요합니다", "없습니다"])
+        {
+            let (plain, last) = status_phrases(symbol, caption, true);
+            assert_eq!(last, ending);
+            assert_eq!(format!("{plain} {last}"), caption);
+            let (marked, marked_last) = status_phrases(symbol, caption, false);
+            assert_eq!(marked, format!("{symbol}  {plain}"));
+            assert_eq!(marked_last, ending);
+        }
+        assert_eq!(status_phrases("✓", "완료", true), ("완료".to_owned(), ""));
+    }
 
     /// @brief 세 이름과 독립적인 스튜디오 팔레트 및 시스템 대비 테마의 실제 비율을 확인한다.
     #[test]
