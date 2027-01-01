@@ -1,11 +1,27 @@
-//! @brief 왼쪽 연구 목록의 선택·페이지·초점 이동을 중앙 보고서와 독립적으로 처리한다.
+//! @brief 연구 목록과 보고서의 좌우 배치 및 작은 창의 상하 배치에서 선택한 항목을 드러낸다.
 
 use super::{Project, Selection, StudyView, Tab, array, identity, section_title, status, study_state};
 use crate::result_view::{PAGE_SIZE, workbench::command};
-use crate::workspace::{Workspace, control, named_control, scroll_focus};
-use gpui::{Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, rgb};
+use crate::workspace::{Workspace, control, named_control};
+use gpui::{Bounds, Context, Div, FocusHandle, Pixels, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window,
+    div, prelude::*, px, rgb};
 
-/// @brief 목록에서 가려진 항목에 초점을 옮기면 목록만 스크롤한다.
+/// @brief 본문 안에 쌓인 목록이 가려진 만큼만 이동하고 별도 좌우 패널은 건드리지 않는다.
+fn list_shift(viewport: Bounds<Pixels>, list: Bounds<Pixels>) -> Pixels
+{
+    if list.left() >= viewport.right() || list.right() <= viewport.left()
+        || list.size.height <= px(0.) || viewport.size.height <= px(0.)
+    {
+        return px(0.);
+    }
+    if list.top() < viewport.top() || list.size.height > viewport.size.height
+    {
+        return viewport.top() - list.top();
+    }
+    (viewport.bottom() - list.bottom()).min(px(0.))
+}
+
+/// @brief 목록 안에서 각 보고서와 페이지 단추의 초점을 추적한다.
 struct Item
 {
     handle: FocusHandle,
@@ -15,12 +31,27 @@ struct Item
 
 impl Item
 {
-    /// @brief 왼쪽 패널의 스크롤 대상에 단추의 탭 순서를 묶는다.
+    /// @brief 보고서에서 목록으로 초점을 옮길 때 바깥 본문과 안쪽 목록을 함께 맞춘다.
     fn new(index: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let handle = cx.focus_handle().tab_index(index).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let watch = scroll_focus(&handle, &anchor, window, cx);
+        let list = scroll.clone();
+        let item = anchor.clone();
+        let watch = cx.on_focus(&handle, window, move |workspace, window, cx|
+        {
+            let body = &workspace.scroll;
+            let delta = list_shift(body.bounds(), list.bounds());
+            if delta != px(0.)
+            {
+                let mut offset = body.offset();
+                offset.y += delta;
+                body.set_offset(offset);
+            }
+            item.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            cx.notify();
+        });
         Self { handle, anchor, _watch: watch }
     }
 
@@ -192,5 +223,37 @@ impl StudyView
             .child(section_title("보존 보고서").text_sm().p_2().bg(rgb(0xf4f7fb)))
             .child(self.item(&self.list.historical, "study-historical-ro4350b".to_owned(),
                 "RO4350B 도체 손실 정밀 연구".to_owned(), 33, Selection::Historical, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Bounds, list_shift, px};
+    use gpui::{point, size};
+
+    /// @brief 긴 판정 근거를 읽은 뒤 처음으로 돌아가도 위아래로 가려진 목록 전체를 노출한다.
+    #[test]
+    fn reveals_the_stacked_list_when_returning_from_a_report()
+    {
+        let body = Bounds::new(point(px(140.), px(372.)), size(px(692.), px(259.)));
+        let shift = |top| list_shift(body, Bounds::new(point(px(155.), px(top)), size(px(662.), px(192.))));
+        assert_eq!(shift(-568.), px(940.));
+        assert_eq!(shift(390.), px(0.));
+        assert_eq!(shift(450.), px(-11.));
+        assert_eq!(shift(372.), px(0.));
+    }
+
+    /// @brief 독립 패널의 좌우를 바꾸거나 아직 목록 높이가 없을 때 보고서의 읽던 위치를 유지한다.
+    #[test]
+    fn leaves_side_panels_and_unmeasured_lists_alone()
+    {
+        let body = Bounds::new(point(px(248.), px(180.)), size(px(900.), px(700.)));
+        for x in [0., 1148.]
+        {
+            let side = Bounds::new(point(px(x), px(100.)), size(px(248.), px(700.)));
+            assert_eq!(list_shift(body, side), px(0.));
+        }
+        assert_eq!(list_shift(body, Bounds::new(point(px(260.), px(0.)), size(px(600.), px(0.)))), px(0.));
     }
 }
