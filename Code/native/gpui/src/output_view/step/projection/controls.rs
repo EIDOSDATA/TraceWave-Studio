@@ -21,12 +21,13 @@ pub(super) fn actions(binding: &Binding, scene: &Projection, cx: &mut Context<Wo
         ("output-step-projection-close", "정투영 닫기", Change::Close),
     ];
     let mut directions = div().min_w_0().flex().flex_wrap().gap_1();
-    let mut selection = div().min_w_0().flex().flex_wrap().gap_1();
+    let mut selection = div().id(format!("step-bodies-{}", scene.selection_id()))
+        .min_w_0().flex().flex_wrap().gap_1();
     let mut order = 192;
     for (id, axis) in views
     {
         let button = tab(id, axis.title(), order, scene.axis() == axis);
-        directions = directions.child(action(binding, button, Change::Axis(axis), cx));
+        directions = directions.child(action(binding, button, Change::Axis(axis), None, cx));
         order += 1;
     }
     for (id, title, change) in bodies
@@ -35,19 +36,23 @@ pub(super) fn actions(binding: &Binding, scene: &Projection, cx: &mut Context<Wo
         {
             continue;
         }
-        selection = selection.child(action(binding, control(id, title, order), change, cx));
+        selection = selection.child(action(binding, control(id, title, order), change, Some(scene.selection_id()), cx));
         order += 1;
     }
     div().flex().flex_wrap().gap_x_3().gap_y_1().child(directions).child(selection)
 }
 
-/// @brief 다른 게시 기록으로 넘어간 뒤 도착한 명령은 현재 그림에 적용하지 않는다.
-fn action(binding: &Binding, button: Stateful<Div>, change: Change, cx: &mut Context<Workspace>) -> Stateful<Div>
+/// @brief 시점은 게시 기록에, 몸체 조작은 현재 선택에도 묶어 이전 요청을 거른다.
+fn action(
+    binding: &Binding, button: Stateful<Div>, change: Change, selection: Option<uuid::Uuid>,
+    cx: &mut Context<Workspace>,
+) -> Stateful<Div>
 {
     let source = binding.clone();
     command(button, cx, move |view, _, _|
     {
         if !matches_record(view, &source)
+            || selection.is_some_and(|id| view.step.scene.as_ref().map(Projection::selection_id) != Some(id))
         {
             return Ok(None);
         }

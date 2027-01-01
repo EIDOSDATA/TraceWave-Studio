@@ -51,6 +51,7 @@ pub(crate) struct Projection
     frame: Rc<RefCell<Option<Frame>>>,
     axis: Axis,
     selected: Option<usize>,
+    selection_id: Uuid,
 }
 
 impl Projection
@@ -65,6 +66,7 @@ impl Projection
             frame: Rc::default(),
             axis: Axis::Oblique,
             selected: None,
+            selection_id: Uuid::new_v4(),
         }
     }
 
@@ -87,8 +89,24 @@ impl Projection
         {
             return false;
         };
-        self.selected = Some(index);
+        self.select_body(Some(index));
         true
+    }
+
+    /// @brief 같은 몸체로 돌아온 경우에도 앞선 선택에서 만든 명령과 구분한다.
+    pub(crate) fn selection_id(&self) -> Uuid
+    {
+        self.selection_id
+    }
+
+    /// @brief 행, 포인터, 키보드 선택에 같은 기준을 적용한다.
+    fn select_body(&mut self, next: Option<usize>)
+    {
+        if self.selected != next
+        {
+            self.selected = next;
+            self.selection_id = Uuid::new_v4();
+        }
     }
 
     /// @brief 같은 기록의 다른 몸체를 다시 열 때 사용자가 고른 시점을 보존한다.
@@ -120,14 +138,15 @@ impl Projection
     /// @brief 클릭한 지점의 깊이가 가장 가까운 몸체를 고른다.
     pub(crate) fn pick(&mut self, position: Point<Pixels>)
     {
-        self.selected = self.frame.borrow().as_ref().and_then(|frame| frame.surface.hit(position));
+        let next = self.frame.borrow().as_ref().and_then(|frame| frame.surface.hit(position));
+        self.select_body(next);
     }
 
     /// @brief 키보드 순회에는 표시 중인 원본 몸체의 순번을 사용한다.
     pub(crate) fn select(&mut self, previous: Option<bool>)
     {
         let ordered = (0..self.mesh.bodies.len()).collect::<Vec<_>>();
-        self.selected = previous.and_then(|back| adjacent_body(&ordered, self.selected, back));
+        self.select_body(previous.and_then(|back| adjacent_body(&ordered, self.selected, back)));
     }
 
     /// @brief 화면 크기나 정투영 방향이 바뀔 때만 화면 삼각형을 다시 계산한다.
