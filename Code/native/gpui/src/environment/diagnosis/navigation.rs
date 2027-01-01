@@ -3,7 +3,7 @@
 use super::RECENT;
 use crate::environment::{EnvironmentView, Section, controls::{Target, activate}, layout::Palette};
 use crate::workspace::control_frame_base;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb};
 
 /// @brief 작업자 상세에서 돌아올 때 이전 화면의 절대 위치 대신 현재 목록의 행 번호로 이동한다.
 struct RecordTarget
@@ -43,7 +43,9 @@ impl Controls
     {
         let list_scroll = ScrollHandle::new();
         let rows = std::array::from_fn(|index| RecordTarget::new(index, window, cx));
-        let workers = std::array::from_fn(|index| Target::new(20 + index as isize, scroll, window, cx));
+        // 저장 거절 사유는 두 실행 파일에 공통이다. 작업자를 바꿔도 사유와 표를 함께 보여 준다.
+        let summary = ScrollAnchor::for_handle(scroll.clone());
+        let workers = std::array::from_fn(|index| Target::with_anchor(20 + index as isize, summary.clone(), window, cx));
         Self
         {
             list_scroll, rows, workers,

@@ -113,6 +113,11 @@ impl EnvironmentView
         {
             status.replacen(" · ", "\n", 1)
         }
+        else if narrow && self.section == Section::Diagnosis && self.runtime.dirty()
+        {
+            // 경로 변경 보기와 저장 단추가 함께 있을 때 적용 경로를 한 줄로 유지한다.
+            status.replacen(" · 현재 ", "\n현재\n", 1)
+        }
         else
         {
             status.clone()

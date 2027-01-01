@@ -144,3 +144,47 @@ fn rejection_expires_with_its_record()
     assert_eq!(view.records.len(), super::RECENT);
     assert!(view.records.iter().all(|record| record.outcome.reason().is_none()));
 }
+
+/// @brief 일시 잠금 안내는 문장 사이에서만 나누고 파일명이나 다른 오류는 보존한다.
+#[test]
+fn retry_guidance_wraps_at_the_sentence_boundary()
+{
+    use super::panel::rejection_lines;
+    let message = "다른 창에서 사용자 설정을 저장 중입니다. 잠시 후 다시 시도하십시오.";
+    assert_eq!(rejection_lines(message, true), "다른 창에서 사용자 설정을 저장 중입니다.\n잠시 후 다시 시도하십시오.");
+    assert_eq!(rejection_lines(message, false), message);
+    assert_eq!(rejection_lines("경로 오류 · test.01.exe", true), "경로 오류 · test.01.exe");
+}
+
+/// @brief 한 실행 파일이 실패해도 상대 작업자의 정상 응답과 기존 결과 조회에는 영향을 주지 않는다.
+#[test]
+fn executable_guidance_follows_the_selected_response()
+{
+    use super::panel::{PROGRAM_PROMPT, failure_impact};
+    assert!(PROGRAM_PROMPT.contains("CAD와 openEMS 실행 파일의 연결 검사"));
+    let result = check("첫 검사", true);
+    assert!(failure_impact(&result.cad).is_none());
+    let impact = failure_impact(&result.openems).unwrap();
+    assert!(impact.contains("해당 프로그램의 실행 경로와 응답"));
+    assert!(impact.contains("편집과 저장 결과 조회는 가능합니다."));
+}
+
+/// @brief 저장 재시도 후 거절 시점으로 돌아가면 그 기록의 시각과 사유가 두 정상 응답에 함께 붙는다.
+#[test]
+fn rejected_summary_keeps_the_attempt_time_across_retry()
+{
+    use super::panel::{failure_impact, save_rejection};
+    let mut view = View::default();
+    view.add(DesktopRuntimePaths::default(), check("잠금 시각", false), Outcome::Rejected("잠시 후 다시 시도".to_owned()));
+    view.add(DesktopRuntimePaths::default(), check("성공 시각", false), Outcome::Saved);
+    assert!(save_rejection(view.current().unwrap()).is_none());
+    assert!(view.select(1));
+    let rejected = view.current().unwrap();
+    let (heading, reason) = save_rejection(rejected).unwrap();
+    assert_eq!(heading, "재검사 후 경로 설정 미저장 · 잠금 시각");
+    assert_eq!(reason, "잠시 후 다시 시도");
+    assert!(failure_impact(&rejected.check.cad).is_none());
+    assert!(failure_impact(&rejected.check.openems).is_none());
+    assert!(view.select(0));
+    assert!(save_rejection(view.current().unwrap()).is_none());
+}

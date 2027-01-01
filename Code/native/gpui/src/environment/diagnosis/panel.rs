@@ -5,6 +5,31 @@ use crate::environment::{EnvironmentView, Section, layout::Palette};
 use crate::recent_projects::display_path;
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, rgb};
 
+/// @brief 아직 실행한 검사가 없을 때는 대상 프로그램을 먼저 밝힌다.
+pub(super) const PROGRAM_PROMPT: &str = "CAD와 openEMS 실행 파일의 연결 검사를 실행하세요.";
+
+/// @brief 작업자 응답 실패만 새 작업의 실행 경로 확인으로 안내한다. 설정 저장 거절은 별도로 표시한다.
+pub(super) fn failure_impact(response: &Result<String, String>) -> Option<&'static str>
+{
+    response.is_err().then_some("새 작업을 시작하려면 해당 프로그램의 실행 경로와 응답을 확인하세요. 편집과 저장 결과 조회는 가능합니다.")
+}
+
+/// @brief 목록에서 작업자 표로 이동해도 어떤 시점의 저장이 거절됐는지 구별한다.
+pub(super) fn save_rejection(record: &Record) -> Option<(String, &str)>
+{
+    record.outcome.reason().map(|reason| (format!("{} · {}", record.effect(), record.check.checked_at), reason))
+}
+
+/// @brief 좁은 진단 창에서는 재시도 문장을 새 줄에 두고 저장한 사유는 그대로 전달한다.
+pub(super) fn rejection_lines(reason: &str, narrow: bool) -> String
+{
+    if narrow
+    {
+        return reason.replacen(". 잠시 후 ", ".\n잠시 후 ", 1);
+    }
+    reason.to_owned()
+}
+
 /// @brief 시각적인 경로 줄바꿈과 원문 접근성 값을 구별한다.
 fn text(id: &str, value: String, color: u32) -> Stateful<Div>
 {
@@ -56,7 +81,7 @@ impl EnvironmentView
                 .child(text(&format!("{key}-0"), (index + 1).to_string(), palette.ink)
                     .role(Role::Cell).aria_column_index(0))
                 .child(div().id(format!("{key}-1")).role(Role::Cell).aria_column_index(1).col_span(5)
-                    .child(self.diagnosis_controls.workers[index].track_choice(button, selected)))
+                    .child(button.track_focus(&self.diagnosis_controls.workers[index].focus.clone().tab_stop(selected))))
                 .child(text(&format!("{key}-2"), state.to_owned(), color).role(Role::Cell).aria_label(state).aria_column_index(2).col_span(3))
                 .child(text(&format!("{key}-3"), probe.to_owned(), palette.ink).role(Role::Cell).aria_label(probe).aria_column_index(3).col_span(3));
             table = table.child(row);
@@ -93,14 +118,12 @@ impl EnvironmentView
             })
             .child(text("environment-diagnostic-path", path, palette.ink))
             .child(text("environment-diagnostic-response", message, color));
-        if response.is_err()
+        if let Some(impact) = failure_impact(response)
         {
             let paths = self.bound_command("environment-diagnostic-paths".into(), "경로와 연결 열기", 23, palette, cx,
                 |view, window, cx| view.select(Section::Paths as usize, window, cx));
             detail = detail.child(text("environment-diagnostic-next", next.to_owned(), palette.ink))
-                .child(text("environment-diagnostic-impact",
-                    "해당 작업자의 새 작업은 연결을 확인한 뒤 진행하십시오. 편집과 저장 결과 조회는 가능합니다.".to_owned(),
-                    palette.ink))
+                .child(text("environment-diagnostic-impact", impact.to_owned(), palette.ink))
                 .child(self.diagnosis_controls.next.track(paths));
         }
         detail
@@ -115,7 +138,7 @@ impl EnvironmentView
                 palette.ink));
         let Some(record) = self.diagnosis.current() else
         {
-            return panel.child(text("environment-no-check", "연결 검사를 실행하십시오.".to_owned(), palette.ink));
+            return panel.child(text("environment-no-check", PROGRAM_PROMPT.to_owned(), palette.ink));
         };
         if let Some(notice) = &self.diagnosis.notice
         {
@@ -135,15 +158,19 @@ impl EnvironmentView
             panel = panel.child(div().id("environment-diagnostic-notice").accessibility_id("environment-diagnostic-notice")
                 .role(role).aria_label(label).text_color(rgb(color)).child(summary.to_owned()));
         }
-        panel.child(self.record_list(palette, narrow, cx))
-            .child(self.worker_table(record, palette, cx))
-            .when_some(record.outcome.reason(), |panel, reason|
+        let summary = div().id("environment-diagnostic-summary").w_full().min_w_0().flex().flex_col().gap_2()
+            .anchor_scroll(Some(self.diagnosis_controls.workers[0].anchor.clone()))
+            .when_some(save_rejection(record), |summary, (effect, reason)|
             {
-                panel.child(div().min_w_0().flex().flex_col().border_l_2().border_color(rgb(palette.caution)).pl_2()
-                    .child(text("environment-diagnostic-effect", record.effect().to_owned(), palette.caution)
+                summary.child(div().min_w_0().flex().flex_col().border_l_2().border_color(rgb(palette.caution)).pl_2()
+                    .child(text("environment-diagnostic-effect", effect, palette.caution)
                         .font_weight(FontWeight::SEMIBOLD))
-                    .child(text("environment-diagnostic-reason", reason.to_owned(), palette.ink)))
+                    .child(text("environment-diagnostic-reason", rejection_lines(reason, narrow), palette.ink)
+                            .aria_label(reason.to_owned()).aria_value(reason.to_owned())))
             })
+            .child(self.worker_table(record, palette, cx));
+        panel.child(self.record_list(palette, narrow, cx))
+            .child(summary)
             .when_some(self.diagnosis.notice.as_ref(), |panel, notice|
             {
                 if let ExportNotice::Saved(path) = notice
