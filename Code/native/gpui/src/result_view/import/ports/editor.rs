@@ -1,4 +1,4 @@
-//! @brief 원문 순서의 파일 포트마다 프로젝트 급전과 교정 기준면의 입력을 독립적으로 보존한다.
+//! @brief 원문 순서의 파일 포트마다 프로젝트 급전과 자료 기준면의 입력을 독립적으로 보존한다.
 
 use super::super::{FocusHandle, FocusTarget, ReviewState, Tab, Window, Workspace, visit::Editing};
 use super::{Draft, Links, Project, Uuid, array, links::duplicated};
@@ -14,7 +14,7 @@ pub(super) struct Feed
     pub(super) plane: Option<String>,
 }
 
-/// @brief 설계 기준면으로 전환해도 이전에 직접 쓴 교정 기준면을 보존한다.
+/// @brief 설계 기준면으로 전환해도 이전에 직접 쓴 자료 기준면을 보존한다.
 pub(super) struct Assignment
 {
     pub(super) id: Option<Uuid>,
@@ -64,7 +64,7 @@ impl Editor
             Assignment
             {
                 id: draft.links.ids.get(index).copied().flatten(),
-                plane: Input::new(format!("import-port-plane-{index}"), "교정 기준면 · 빈 입력은 원문 유지",
+                plane: Input::new(format!("import-port-plane-{index}"), format!("P{} 자료 기준면 · 비우면 원문 유지", index + 1),
                     initial, 85, scroll, window, cx),
                 use_design: false,
             }

@@ -26,6 +26,28 @@ struct Pair
     second: Input,
 }
 
+/// @brief 코어가 지정한 입력에만 진단을 붙이고, 거절 당시의 원문과 달라지면 그 진단을 만료한다.
+struct Rejection
+{
+    review: Value,
+    impedance: Option<String>,
+}
+
+impl Rejection
+{
+    fn new(review: Value, text: Option<&str>) -> Self
+    {
+        let impedance = text.filter(|_| review["issues"][0]["details"]["field_path"] == "mapping.z0_ohm")
+            .map(str::to_owned);
+        Self { review, impedance }
+    }
+
+    fn impedance_changed(&self, committed: Option<&str>) -> bool
+    {
+        self.impedance.as_deref().zip(committed).is_some_and(|(before, now)| before != now)
+    }
+}
+
 /// @brief 원래 대응과 분리된 직접 입력값과 페이지 위치를 보존한다.
 pub(super) struct CsvEditor
 {
@@ -44,6 +66,7 @@ pub(super) struct CsvEditor
     frequency: Input,
     ignores: Input,
     impedance: Input,
+    _impedance_watch: gpui::Subscription,
     ports: usize,
     pairs: BTreeMap<(usize, usize), Pair>,
     offset: usize,
@@ -51,7 +74,7 @@ pub(super) struct CsvEditor
     names_offset: usize,
     header_error: Option<String>,
     error: Option<String>,
-    review: Option<Value>,
+    rejection: Option<Rejection>,
 }
 
 impl CsvEditor
@@ -66,7 +89,8 @@ impl CsvEditor
         let count = Input::new("csv-edit-port-count","파일 포트 수",number_text(&mapping["port_count"]),89,scroll,window,cx);
         let frequency = Input::new("csv-edit-frequency-column","주파수 열 번호",number_text(&mapping["frequency_column"]),91,scroll,window,cx);
         let ignores = Input::new("csv-edit-ignored-columns","무시 열 번호, 쉼표로 구분",joined(&mapping["ignored_columns"]),92,scroll,window,cx);
-        let impedance = Input::new("csv-edit-z0","포트 순서의 참조 임피던스 Ω, 비우면 미정",joined(&mapping["z0_ohm"]),93,scroll,window,cx);
+        let impedance = Input::new("csv-edit-z0","포트별 참조 임피던스 Z0(Ω) · 쉼표로 구분, 비우면 미정",
+            joined(&mapping["z0_ohm"]),93,scroll,window,cx);
         let mut result = Self
         {
             generation: Uuid::new_v4(),
@@ -103,6 +127,24 @@ impl CsvEditor
             count,
             frequency,
             ignores,
+            _impedance_watch: impedance.observe_change(cx, |workspace, cx|
+            {
+                let changed = workspace.update_results(|view, _|
+                {
+                    if let Some(editor) = &mut view.import.csv_editor
+                        && let Some(rejected) = &editor.rejection
+                        && rejected.impedance_changed(editor.impedance.value(cx).ok())
+                    {
+                        editor.begin_update();
+                        return true;
+                    }
+                    false
+                });
+                if changed == Some(true)
+                {
+                    cx.notify();
+                }
+            }),
             impedance,
             ports: 0,
             pairs: BTreeMap::new(),
@@ -111,7 +153,7 @@ impl CsvEditor
             names_offset: 0,
             header_error: None,
             error: None,
-            review: None,
+            rejection: None,
         };
         result.read_header(file);
         if let Some(ports) = result.seed.as_ref().and_then(|seed| seed.description().1["port_count"].as_u64())
@@ -158,7 +200,7 @@ impl CsvEditor
     {
         self.generation = Uuid::new_v4();
         self.error = None;
-        self.review = None;
+        self.rejection = None;
     }
 
     /// @brief 사용자가 선택한 구분자와 첫 행 조건으로만 열 이름을 해석한다.
@@ -279,7 +321,12 @@ impl CsvEditor
                         .aria_label(message.clone()).text_sm().p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
                 }))
                 .child(visit.invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
-            .child(self.frequency.render()).child(self.ignores.render()).child(self.impedance.render())
+            .child(self.frequency.render()).child(self.ignores.render())
+            .child(self.impedance.render().when_some(self.rejection.as_ref().filter(|item| item.impedance.is_some()), |input, item|
+            {
+                input.child(div().mt_1().text_sm().p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e))
+                    .children(super::preview::review_issues(&item.review)))
+            }))
             .when(total > 0, |panel| panel
                 .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}~{end}번 · 총 {total}개", self.offset+1)))
                 .children(page.map(|(_,pair)| div().flex().flex_wrap().gap_2().child(pair.first.render()).child(pair.second.render())))
@@ -300,7 +347,8 @@ impl CsvEditor
             .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("csv-edit-error").accessibility_id("csv-edit-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone())))
-            .when_some(self.review.as_ref(), |panel, review| panel.children(super::preview::review_issues(review)))
+            .when_some(self.rejection.as_ref().filter(|item| item.impedance.is_none()),
+                |panel, item| panel.children(super::preview::review_issues(&item.review)))
             .child(div().flex().flex_wrap().gap_2()
                 .child(visit.invoke(check, cx, review))
                 .child(self.cancel_focus.track(cancel))))
@@ -458,7 +506,16 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                 view.import.notice = Some(("입력한 열 대응으로 원문 검토를 완료했습니다.".to_owned(),false));
                 return Some(view.import.mapping_edit_focus.handle());
             }
-            Ok(draft) => editor.review = Some(draft.review),
+            Ok(draft) =>
+            {
+                let rejected = Rejection::new(draft.review, editor.impedance.value(cx).ok());
+                let correct_impedance = rejected.impedance.is_some();
+                editor.rejection = Some(rejected);
+                if correct_impedance
+                {
+                    return editor.impedance.select_for_correction(window, cx);
+                }
+            }
             Err(error) => editor.error = Some(error.to_string()),
         }
         editor.review_focus.reveal_after_layout(&scroll);
@@ -469,4 +526,31 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         focus.focus(window,cx);
     }
     cx.notify();
+}
+
+/// @brief 텍스트 선택과 한글 조합은 이전 Z0 진단을 지우지 않으며, 실제 입력을 바꾸면 재검토가 필요하다.
+#[test]
+fn csv_impedance_correction_preserves_exact_rejected_text_until_edited()
+{
+    for text in ["50.00", "50.00, 0"]
+    {
+        let review = json!({"issues":[{"code":"E_SCHEMA","details":{"field_path":"mapping.z0_ohm"}}]});
+        let rejected = Rejection::new(review, Some(text));
+        assert_eq!(rejected.impedance.as_deref(), Some(text));
+        assert!(!rejected.impedance_changed(None));
+        assert!(!rejected.impedance_changed(Some(text)));
+        assert!(rejected.impedance_changed(Some("50.00, 75.000")));
+        assert!(rejected.impedance_changed(Some("")));
+    }
+}
+
+/// @brief 제목이나 오류 문구에 Z0가 있어도 코어가 다른 열을 지목한 경우에는 검토 위치에 남긴다.
+#[test]
+fn csv_unrelated_diagnostics_do_not_follow_the_impedance_input()
+{
+    let review = json!({"issues":[{"code":"E_SCHEMA","message":"Z0","details":{"field_path":"mapping.pairs"}}]});
+    let rejected = Rejection::new(review, Some("50,75"));
+    assert!(rejected.impedance.is_none());
+    assert!(!rejected.impedance_changed(Some("50")));
+    assert!(Rejection::new(json!({"issues":[]}), Some("50")).impedance.is_none());
 }

@@ -1,4 +1,4 @@
-//! @brief 파일 포트와 프로젝트 급전, 설계·교정 기준면의 출처를 확인하는 대응 편집기다.
+//! @brief 파일 포트와 프로젝트 급전, 설계·자료 기준면의 출처를 확인하는 대응 편집기다.
 
 use super::{Draft, Editor, array};
 use super::editor::review;
@@ -117,7 +117,7 @@ impl Editor
             .when(port.use_design, |panel| panel.child(status("import-port-design-used",
                 "사용자 선택으로 설계 기준면을 명시합니다. 직접 입력은 편집 중에 보존됩니다.".to_owned())))
             .child(status("import-port-warning",
-                "기준면은 대응 정보입니다. 교정·정렬·임피던스 변환은 실행하지 않습니다.".to_owned())
+                "자료 기준면만 기록합니다. 교정·정렬·임피던스 변환은 실행하지 않습니다.".to_owned())
                 .p_2().bg(rgb(0xfff6e8)))
             .child(div().flex().flex_wrap().gap_2()
                 .child(self.focus[5].track(visit.command(control("import-port-cancel", "대응 편집 취소", 86), cx, move |view, _|
