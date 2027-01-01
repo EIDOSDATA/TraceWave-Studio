@@ -90,12 +90,22 @@ impl ProblemView
     }
 }
 
+/// @brief 현재 쪽의 행에만 초점을 연결한다. 이미 바뀐 쪽의 전역 행 번호는 버린다.
+pub(super) fn row_slot(index: usize, offset: usize, total: usize) -> Option<usize>
+{
+    index.checked_sub(offset).filter(|slot| *slot < PAGE_SIZE && index < total)
+}
+
 impl Workspace
 {
     /// @brief 단일 클릭과 공백 키는 선택만, Enter와 두 번 클릭, 접근성 실행은 실제 위치를 연다.
     pub(super) fn select_problem(&mut self, index: usize, jump: bool, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = self.problems.as_mut() else
+        {
+            return;
+        };
+        let Some(slot) = row_slot(index, view.offset, view.rows().len()) else
         {
             return;
         };
@@ -118,6 +128,8 @@ impl Workspace
         cx.notify();
         if !jump
         {
+            // 선택으로 도체 위치 단추가 다음 줄에 생기면 같은 행도 새 배치에서 다시 측정한다.
+            view.row_focus[slot].reveal_after_layout(&self.scroll);
             return;
         }
         match action
@@ -132,7 +144,7 @@ impl Workspace
             }
             Action::Locate(id) => self.locate_problem(revision, id, window, cx),
             Action::Choose => view.target_focus[0].focus(window, cx),
-            Action::Detail => view.row_focus[index - view.offset].focus(window, cx),
+            Action::Detail => view.row_focus[slot].focus(window, cx),
         }
     }
 }

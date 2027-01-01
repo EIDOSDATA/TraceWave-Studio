@@ -104,11 +104,28 @@ impl ProblemView
                 .when(selected, |button| button.bg(rgb(0xe5f0ff)).aria_label(format!("{title} · 선택됨")))
                 .focus(|button| button.border_color(rgb(0x1464ce)))
                 .child(problem_columns([severity(row), &subject, message(row), &revision_short[..8], action]));
-            list = list.child(self.row_focus[index].track(self.bind(button, None, cx, move |workspace, jump, window, cx|
+            let button = self.bind(button, None, cx, move |workspace, jump, window, cx|
             {
                 workspace.select_problem(position, jump, window, cx);
-            })));
+            });
+            let target = &self.row_focus[index];
+            if position + 1 == end
+            {
+                let fields = div().min_w_0().flex().flex_col().gap_2()
+                    .child(button.track_focus(&target.handle())).child(self.footer(current, end, cx));
+                list = list.child(target.track_group(fields, |parts| parts.first()));
+            }
+            else
+            {
+                list = list.child(target.track(button));
+            }
         }
+        panel.child(list)
+    }
+
+    /// @brief 끝 행과 안내가 함께 들어오면 범위와 조작법까지 보여 주고, 넘치면 행을 우선한다.
+    fn footer(&self, current: bool, end: usize, cx: &mut Context<Workspace>) -> Div
+    {
         let help = if current
         {
             "↑ ↓ 행 이동 · Home과 End로 처음과 끝 이동 · 클릭 또는 공백 키로 선택 · Enter로 실행"
@@ -117,10 +134,9 @@ impl ProblemView
         {
             "이전 검사입니다. Enter로 현재 편집 개정을 다시 검사하십시오."
         };
-        let footer = div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2()
+        div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2()
             .child(self.paging(end, cx))
-            .child(label("problems-help", help.to_owned()).min_w_0().px_2().py_1().bg(rgb(0xeaf3ff)));
-        panel.child(list).child(footer)
+            .child(label("problems-help", help.to_owned()).min_w_0().px_2().py_1().bg(rgb(0xeaf3ff)))
     }
 
     /// @brief 검사 목적을 바꾸거나 다시 선택하면 검사 버튼으로 돌아간다.
@@ -266,10 +282,10 @@ impl ProblemView
 /// @brief 머리글과 본문에서 상태·검사 입력·행동의 폭을 맞추고 남은 폭은 긴 사유에 배정한다.
 fn problem_columns([status, target, reason, revision, action]: [&str; 5]) -> Div
 {
-    div().w_full().flex().items_start().gap_2().text_sm()
+    div().w_full().flex().items_start().gap_1().text_sm()
         .child(div().w(relative(0.10)).min_w_0().child(status.to_owned()))
         .child(div().w(relative(0.23)).min_w_0().truncate().child(target.to_owned()))
         .child(div().flex_1().min_w_0().child(reason.to_owned()))
-        .child(div().w(relative(0.12)).min_w_0().child(revision.to_owned()))
-        .child(div().w(relative(0.13)).min_w_0().child(action.to_owned()))
+        .child(div().w(relative(0.15)).min_w_0().child(revision.to_owned()))
+        .child(div().w(relative(0.16)).min_w_0().child(action.to_owned()))
 }

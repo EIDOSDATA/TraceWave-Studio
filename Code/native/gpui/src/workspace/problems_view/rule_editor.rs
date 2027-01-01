@@ -15,7 +15,7 @@ mod feedback;
 mod review;
 use access::Session;
 
-/// @brief 통합 검사표 안에서 수량과 오류, 적용·취소를 각각 함께 표시한다.
+/// @brief 문제표와 통합 검사표에서 수량과 오류, 적용·취소를 각각 함께 표시한다.
 struct ResultFocus
 {
     value: FocusTarget,
@@ -76,7 +76,7 @@ impl RuleEditor
         })
     }
 
-    /// @brief 통합 검사표에서 연 입력에만 작업 영역의 스크롤과 초점을 연결한다.
+    /// @brief 검사 결과에서 연 입력의 초점과 교정 안내에 본문 스크롤을 연결한다.
     pub(in crate::workspace) fn in_rule_results(mut self, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         self.result_focus = Some(Box::new(ResultFocus
@@ -161,8 +161,18 @@ impl RuleEditor
                 if let Some(focus) = &self.result_focus
                 {
                     let field = || div().flex().flex_col().gap_2().min_w_0();
-                    panel.child(focus.value.track_input(field().child(self.value.clone()).children(self.value_alert(cx))))
-                        .child(focus.reason.track_input(field().child(self.reason.clone()).children(self.reason_alert(cx))))
+                    let value = field().child(self.value.clone()).children(self.value_alert(cx));
+                    let reason = focus.reason.track_input(field().child(self.reason.clone()).children(self.reason_alert(cx)));
+                    if pane == Pane::Problems
+                    {
+                        // 두 경고가 함께 들어오면 잘못된 수량을 고치는 동안 빈 사유도 드러낸다.
+                        let fields = field().child(value).child(reason);
+                        panel.child(focus.value.track_group(fields, |parts| parts.first()))
+                    }
+                    else
+                    {
+                        panel.child(focus.value.track_input(value)).child(reason)
+                    }
                 }
                 else
                 {
@@ -226,6 +236,7 @@ impl Workspace
         {
             Ok(editor) =>
             {
+                let editor = editor.in_rule_results(window, cx);
                 editor.focus(window, cx);
                 self.scroll.set_offset(Default::default());
                 view.rule_editor = Some(editor);
@@ -249,6 +260,7 @@ impl Workspace
             Err(error) =>
             {
                 self.error = editor.focus_error(&error, window, cx);
+                editor.reveal_result_error(&self.scroll);
                 if let Some(view) = &mut self.problems
                 {
                     view.rule_editor = Some(editor);

@@ -130,3 +130,18 @@ fn selection_and_page_expire_independently()
     assert_ne!(second, check.selection);
     assert_ne!(page, check.page);
 }
+
+/// @brief 마지막 쪽에서 실제 행만 순서대로 연결하고 이전 쪽과 남은 빈 칸은 제외한다.
+#[test]
+fn focused_problem_stays_on_the_visible_page()
+{
+    let end = PAGE_SIZE + 2;
+    assert_eq!(navigation::row_slot(0, 0, 0), None);
+    assert_eq!(navigation::row_slot(1, 0, 7), Some(1));
+    assert_eq!(navigation::row_slot(PAGE_SIZE - 1, 0, end), Some(PAGE_SIZE - 1));
+    assert_eq!(navigation::row_slot(PAGE_SIZE, 0, end), None);
+    assert_eq!(navigation::row_slot(PAGE_SIZE - 1, PAGE_SIZE, end), None);
+    assert_eq!(navigation::row_slot(PAGE_SIZE, PAGE_SIZE, end), Some(0));
+    assert_eq!(navigation::row_slot(end - 1, PAGE_SIZE, end), Some(1));
+    assert_eq!(navigation::row_slot(end, PAGE_SIZE, end), None);
+}
