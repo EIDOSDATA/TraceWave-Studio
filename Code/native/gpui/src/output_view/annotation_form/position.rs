@@ -30,7 +30,12 @@ impl Position
     {
         let input = cx.new(|cx| Note::new("output-pin-point", "종이 고정 좌표 (mm) · X, Y", cx).with_tab_index(247));
         let field = FocusTarget::for_input(input.read(cx).focus.clone(), window, cx);
-        let watch = cx.observe(&input, |_, _, cx| cx.notify());
+        let watch = cx.observe(&input, |workspace, _, cx|
+        {
+            let scroll = workspace.scroll.clone();
+            workspace.edit_output(|view, _| view.annotations.position.field.reveal_after_layout(&scroll));
+            cx.notify();
+        });
         Self
         {
             selection_id: Uuid::new_v4(),
@@ -261,11 +266,21 @@ impl OutputView
             result = result.child(nav(cx,start,items.len(),("output-pin-back","이전 치수 위치","output-pin-more","다음 치수 위치",245),
                 |form,page| form.position.offset = page));
         }
-        if let Some(item) = self.selected_position()
+        if !self.position_beside_paper() && let Some(item) = self.selected_position()
         {
             result = result.child(self.pin_editor(item, cx));
         }
         result
+    }
+
+    /// @brief 짧은 창에서 입력과 도면을 나란히 놓아도 동일한 좌표 입력기만 한 번 노출한다.
+    pub(in crate::output_view) fn position_editor(&self, cx: &mut Context<Workspace>) -> Option<Div>
+    {
+        if !self.annotations.open || !self.annotations.enabled || !self.has_review(cx)
+        {
+            return None;
+        }
+        Some(self.pin_editor(self.selected_position()?, cx))
     }
 }
 

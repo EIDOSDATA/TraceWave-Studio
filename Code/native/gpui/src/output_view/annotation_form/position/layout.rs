@@ -4,8 +4,8 @@ use super::*;
 
 impl Position
 {
-    /// @brief 고정 전까지 원래 좌표를 유지하고 게시 보류 상태를 같은 줄에서 알린다.
-    pub(super) fn heading(&self, item: &Value, pending: bool) -> Div
+    /// @brief 원래 좌표를 보존하고 작은 창에서는 게시 보류 안내가 입력칸을 밀어내지 않게 한다.
+    pub(super) fn heading(&self, item: &Value, pending: bool, beside: bool) -> Div
     {
         let name = item["title"].as_str().unwrap_or("치수").replace(" / ", " · ");
         let mode = if item["pinned"] == true
@@ -18,8 +18,10 @@ impl Position
         };
         let point = self.reviewed.as_deref().unwrap_or_default();
         let caption = format!("{name} · 검토 위치 ({point}) mm · {mode}");
-        div().flex().flex_wrap().justify_between().items_center().gap_x_2()
+        div().flex().when(beside, |heading| heading.flex_col())
+            .when(!beside, |heading| heading.flex_wrap().justify_between().items_center().gap_x_2())
             .child(label("output-pin-reviewed", caption))
+            .when(beside && !pending, |line| line.child(label("output-pin-guide", "위치 고정을 누르면 도면에 반영됩니다.".to_owned())))
             .when(pending, |line| line.child(label("output-pin-pending",
                 "좌표 편집 중 · 게시 보류".to_owned()).text_color(rgb(0x794500))))
     }

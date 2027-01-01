@@ -64,11 +64,11 @@ impl OutputView
             .when(pending, |row| row.child(self.pin_command(Edit::Revert, cx)))
             .when(!pending && item["pinned"] == true, |row| row.child(self.pin_command(Edit::Remove, cx)));
         let fields = div().w_full().flex().flex_wrap().items_end().gap_2()
-            .child(div().min_w_0().flex_basis(px(210.)).flex_grow(1.).child(position.input.clone()))
+            .child(div().min_w_0().flex_basis(px(182.)).flex_grow(1.).child(position.input.clone()))
             .child(buttons);
         let mut editor = div().w_full().min_w_0().flex().flex_col().gap_1().px_2().py_1()
             .border_l_2().border_color(rgb(0x1464ce)).bg(rgb(0xf1f6fc))
-            .child(position.heading(item, pending))
+            .child(position.heading(item, pending, self.position_beside_paper()))
             .child(fields);
         if pending
         {

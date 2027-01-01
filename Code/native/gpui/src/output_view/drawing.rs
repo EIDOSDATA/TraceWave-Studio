@@ -5,8 +5,30 @@ use crate::workspace::named_control;
 use gpui::KeyDownEvent;
 use viewport::{Move, Viewport};
 
+/// @brief 작업 영역의 실제 높이에서 위아래 여백을 빼되 일반 창의 종이 크기는 유지한다.
+fn paper_layout(width: f32, height: f32) -> (bool, f32)
+{
+    if height <= 0.
+    {
+        return (false, 450.);
+    }
+    let beside = width >= 590. && height < 680.;
+    (beside, (height - 16.).clamp(100., 450.))
+}
+
 impl OutputView
 {
+    fn paper_layout(&self) -> (bool, f32)
+    {
+        let area = self.paper_area.bounds().size;
+        paper_layout(f32::from(area.width), f32::from(area.height))
+    }
+
+    pub(super) fn position_beside_paper(&self) -> bool
+    {
+        self.paper_layout().0
+    }
+
     /// @brief 미리보기는 코어의 실제 쪽과 벡터를 사용하고 게시와 검수는 별도 명령으로 남긴다.
     pub(super) fn center(&self, cx: &mut Context<Workspace>) -> Div
     {
@@ -107,14 +129,22 @@ impl OutputView
         let display = self.viewport.label();
         let heading = heading.replace(" / ", " · ");
         let title = format!("{heading} · {caption} · {display}");
-        let canvas = paper::preview_at(Rc::new(page.clone()), title, "output-paper", 450.,
+        let (beside, height) = self.paper_layout();
+        let canvas = paper::preview_at(Rc::new(page.clone()), title, "output-paper", height,
             Some(&self.paper_focus), self.viewport);
-        let paper = div().id("output-paper-area").anchor_scroll(Some(self.paper_anchor.clone()))
+        let editor = if beside { self.position_editor(cx) } else { None };
+        let preview = div().id("output-paper-preview").w_full().min_w_0().flex().items_start().gap_2()
+            // 축소한 종이의 위쪽 테두리가 배율 변환 시 작업 영역 밖으로 반올림되지 않게 한다.
+            .when(height < 450. || beside, |row| row.pt_1().anchor_scroll(Some(self.paper_anchor.clone())))
+            .child(div().flex_1().min_w_0().child(canvas))
+            .when_some(editor, |row, input| row.child(div().flex_none().w(gpui::relative(0.71)).min_w_0().child(input)));
+        let paper = div().id("output-paper-area")
+            .when(!beside && height >= 450., |paper| paper.anchor_scroll(Some(self.paper_anchor.clone())))
             .w_full().min_w_0().flex().flex_col().gap_2().on_key_down(cx.listener(view_key))
             .child(div().flex().items_center().flex_wrap().gap_2().child(label("output-paper-caption", caption))
                 .when(self.page > 0, |nav| nav.child(self.page_button(false, cx)))
                 .when(self.page + 1 < pages.len(), |nav| nav.child(self.page_button(true, cx))))
-            .child(canvas)
+            .child(preview)
             .child(label("output-screen-scale", display))
             .child(self.display_buttons(cx))
             .child(label("output-paper-shortcuts", "도면에서 + 확대 · − 축소 · 방향키 이동 · Home 전체 맞춤".to_owned()));
@@ -312,5 +342,23 @@ fn view_key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window
     {
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::paper_layout;
+
+    /// @brief 작은 작업대는 편집기와 종이를 나란히 두고 일반 창의 미리보기는 줄이지 않는다.
+    #[test]
+    fn paper_uses_the_remaining_workspace_after_tabs_and_dock()
+    {
+        assert_eq!(paper_layout(692., 290.), (true, 274.));
+        assert_eq!(paper_layout(692., 390.), (true, 374.));
+        assert_eq!(paper_layout(490., 380.), (false, 364.));
+        assert_eq!(paper_layout(1098., 700.), (false, 450.));
+        assert_eq!(paper_layout(692., 90.), (true, 100.));
+        assert_eq!(paper_layout(0., 0.), (false, 450.));
     }
 }

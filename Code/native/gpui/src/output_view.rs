@@ -70,6 +70,7 @@ pub(crate) struct OutputView
     next_page: FocusHandle,
     paper_focus: FocusHandle,
     paper_anchor: ScrollAnchor,
+    paper_area: ScrollHandle,
     _paper_scroll: [Subscription; 3],
     detail: Value,
     step: step::StepView,
@@ -125,7 +126,7 @@ impl OutputView
             evidence_focus: FocusTarget::new(182, window, cx),
             handoff: handoff::HandoffView::new(scroll, window, cx),
             pcb: pcb::State::new(window, cx),
-            previous_page,next_page,paper_focus,paper_anchor,_paper_scroll:paper_scroll,
+            previous_page,next_page,paper_focus,paper_anchor,paper_area:scroll.clone(),_paper_scroll:paper_scroll,
             step: step::StepView::new(scroll, window, cx),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new(),
         };
