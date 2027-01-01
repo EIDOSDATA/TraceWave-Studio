@@ -229,10 +229,12 @@ pub(super) fn abbreviated_path(path: &Path) -> String
     }
 }
 
-/// @brief UTC 시각은 열에서 분까지 보이고 접근성 이름에 원래 값을 남긴다.
+/// @brief UTC를 나타내는 두 표기는 분까지 보이고 다른 시차와 원문은 그대로 둔다.
 fn abbreviated_date(value: &str) -> String
 {
-    if let Some(date) = value.strip_suffix('Z').and_then(|time| time.get(..16)).filter(|time| time.contains('T'))
+    let utc = value.strip_suffix('Z').or_else(|| value.strip_suffix("+00:00"));
+    if let Some(date) = utc.and_then(|time| time.get(..16))
+        && date.as_bytes()[10] == b'T'
     {
         return format!("{} UTC", date.replace('T', " "));
     }

@@ -4,7 +4,8 @@ use super::*;
 use crate::workspace::{control_frame_base, label};
 
 const EDGE: u32 = 0xd5deea;
-const BLUE: u32 = 0x1464ce;
+pub(super) const BLUE: u32 = 0x1464ce;
+pub(super) const SELECTED_FILL: u32 = 0xe7f1ff;
 
 impl Studio
 {
@@ -44,7 +45,9 @@ impl RecentProjects
     /// @brief 검색 뒤에도 화면에 보이는 프로젝트와 상세 명령이 같은 경로를 가리키게 한다.
     pub(super) fn render(&self, compact: bool, cx: &mut Context<Studio>) -> Div
     {
+        // @brief 작은 창에서도 긴 경로와 확대된 두 검색 결과를 함께 볼 수 있게 위아래 여백만 줄인다.
         let panel = div().flex_1().w_full().min_w_0().min_h_0().flex().flex_col().gap_2().p_3()
+            .when(compact, |panel| panel.py_2())
             .child(div().w_full().flex().flex_none().items_center().justify_between().gap_2()
                 .child(section_title("최근 프로젝트"))
                 .child(control("recent-project-refresh", "최근 목록 새로 고침", 20)
@@ -81,7 +84,7 @@ impl RecentProjects
         };
         panel.child(div().id("recent-project-columns").accessibility_id("recent-project-columns").role(Role::Group)
             .aria_label("프로젝트, 위치, 저장 개정 시각, 상태").flex_none().px_2().py_1().bg(rgb(0xf1f5fa))
-            .child(columns("프로젝트", "위치", "저장 개정 시각", "상태", compact)))
+            .child(columns("프로젝트", "위치", "저장 개정 시각", "상태", compact, false)))
             .child(div().id(("recent-project-list", self.view.rows_id)).accessibility_id("recent-project-list").role(Role::Group)
                 .aria_label(format!("최근 프로젝트 {}개", visible.len()))
                 .flex().flex_col().flex_initial().min_h_0().max_h(px(260.))
@@ -123,13 +126,14 @@ fn detail(project: &DesktopRecentProject, action_id: usize, compact: bool, cx: &
     };
     let status = project_status(project.status);
     let date = project.revision_time.as_deref().unwrap_or("기록 없음");
+    let stamp = format!("{status} · {}", abbreviated_date(date));
     let revision = project.saved_revision.to_string();
     let short = revision.split('-').next().unwrap_or(&revision);
     div().w_full().min_w_0().flex().flex_none().flex_col().gap_1().border_t_1().border_color(rgb(EDGE)).pt_2()
         .child(div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("선택한 프로젝트"))
-            .child(label("recent-selected-status", format!("{status} · {}", abbreviated_date(date)))
-                .aria_value(format!("{status} · {date}"))))
+            .child(label("recent-selected-status", stamp.clone()).role(Role::Time)
+                .aria_label(stamp).aria_value(format!("{status} · {date}"))))
         .child(label("recent-selected-revision", format!("{} · {title} {short}", project.name))
             .aria_value(format!("{} · {title} {revision}", project.name))
             .when(compact, |line| line.truncate()))
@@ -137,18 +141,19 @@ fn detail(project: &DesktopRecentProject, action_id: usize, compact: bool, cx: &
         .child(div().id(("recent-action", action_id)).flex().child(action))
 }
 
-/// @brief 좁은 창에서는 시각을 상세에 두고 목록에 이름, 위치와 열기 가능 여부를 남긴다.
-pub(super) fn columns(name: &str, path: &str, date: &str, status: &str, compact: bool) -> Div
+/// @brief 초점선과 독립된 선택 막대의 폭을 제목과 모든 행에 확보한다. 좁은 창의 시각은 상세에 둔다.
+pub(super) fn columns(name: &str, path: &str, date: &str, status: &str, compact: bool, active: bool) -> Div
 {
     let cell = |value: &str, width| div().w(relative(width)).min_w_0().truncate().child(value.to_owned());
+    let marker = div().w(px(5.)).h(gpui::rems(1.)).flex_none().when(active, |bar| bar.bg(rgb(BLUE)));
     let project = div().flex().flex_1().min_w_0().gap_2()
         .child(cell(name, 0.42))
         .child(div().flex_1().min_w_0().truncate().child(path.to_owned()));
     let details = div().flex().min_w_0().gap_2()
         .when(compact, |part| part.w(gpui::rems(7.5)))
-        .when(!compact, |part| part.w(px(288.)))
+        .when(!compact, |part| part.w(gpui::rems(18.)))
         .when(!compact, |part| part.child(cell(date, 0.60)))
         .child(div().flex_1().min_w_0().truncate().child(status.to_owned()));
-    div().w_full().min_w_0().flex().text_sm().gap_2()
-        .child(project).child(details)
+    div().w_full().min_w_0().flex().items_center().text_sm().gap_2()
+        .child(marker).child(project).child(details)
 }

@@ -19,12 +19,14 @@ pub(super) struct Listing
 
 impl Listing
 {
-    /// @brief 선택만 움직일 때는 행의 초점과 스크롤을 유지하고 상세 명령만 교체한다.
-    pub(super) fn update(&mut self, visible: Vec<usize>, preferred: Option<usize>)
+    /// @brief 검색 결과가 달라졌을 때만 현재 선택을 드러낼 표시 순번을 돌려준다.
+    pub(super) fn update(&mut self, visible: Vec<usize>, preferred: Option<usize>) -> Option<usize>
     {
         let selected = preferred.filter(|index| visible.contains(index)).or_else(|| visible.first().copied());
+        let mut reveal = None;
         if self.visible != visible
         {
+            reveal = selected.and_then(|index| visible.iter().position(|row| *row == index));
             self.rows_id += 1;
             self.visible = visible;
             self.action_id += 1;
@@ -34,6 +36,7 @@ impl Listing
             self.action_id += 1;
         }
         self.selected = selected;
+        reveal
     }
 }
 
@@ -75,7 +78,7 @@ impl RecentProjects
     pub(crate) fn hide_listing(&mut self)
     {
         self.focus.previous = None;
-        self.view.update(Vec::new(), None);
+        let _ = self.view.update(Vec::new(), None);
     }
 
     /// @brief 검색으로 기존 선택이 가려지면 첫 표시 행에만 상세 명령을 연결한다.
@@ -87,6 +90,7 @@ impl RecentProjects
         }
         let visible = self.visible(cx);
         let focused = self.focus.handles.iter().position(|handle| handle.is_focused(window));
+        let mut focused_position = None;
         if self.focus.previous != focused
         {
             self.focus.previous = focused;
@@ -94,11 +98,14 @@ impl RecentProjects
                 && let Some(position) = visible.iter().position(|row| *row == index)
             {
                 self.selected = Some(self.projects[index].path.clone());
-                self.focus.scroll.scroll_to_item(position);
+                focused_position = Some(position);
             }
         }
         let selected = self.projects.iter().position(|item| self.selected.as_ref() == Some(&item.path));
-        self.view.update(visible, selected);
+        if let Some(position) = self.view.update(visible, selected).or(focused_position)
+        {
+            self.focus.scroll.scroll_to_item(position);
+        }
     }
 
     /// @brief 필터로 제외된 행은 건너뛰고 실제 프로젝트 번호로 초점과 상세를 연결한다.
@@ -139,8 +146,8 @@ impl RecentProjects
             .w_full().flex_none().rounded(px(0.)).py_2().border_color(rgb(0xd5deea))
             .when_some(self.focus.handles.get(index), |row, focus| row.track_focus(focus))
             .aria_selected(active).bg(rgb(0xffffff))
-            .when(active, |row| row.bg(rgb(0xe7f1ff)))
-            .child(layout::columns(&project.name, &abbreviated_path(&project.path), &abbreviated_date(date), status, compact))
+            .when(active, |row| row.bg(rgb(layout::SELECTED_FILL)))
+            .child(layout::columns(&project.name, &abbreviated_path(&project.path), &abbreviated_date(date), status, compact, active))
             .on_key_down(cx.listener(move |studio, event: &gpui::KeyDownEvent, window, cx|
             {
                 if !event.keystroke.modifiers.modified() && !studio.choosing_project && !studio.recent.loading
