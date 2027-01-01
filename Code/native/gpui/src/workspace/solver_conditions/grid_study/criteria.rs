@@ -2,7 +2,7 @@
 
 use super::{Field, Pane, PlanStatus, StudyPage, Workspace, control, feedback::{Issue, Target}, label, navigation::command, numeric_text};
 use crate::workspace::FocusTarget;
-use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{AccessibleAction, Context, Div, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -135,6 +135,18 @@ impl ProfileControls
         Self { selected: None, request: Uuid::new_v4() }
     }
 
+    /// @brief 현재 묶음만 접을 수 있고 다른 묶음은 펼칠 수 있다.
+    fn action(&self, index: usize) -> AccessibleAction
+    {
+        if self.selected == Some(index) { AccessibleAction::Collapse } else { AccessibleAction::Expand }
+    }
+
+    /// @brief 오류 복귀 후 같은 단추가 다시 표시돼도 이전 요청으로 묶음을 전환하지 않는다.
+    fn accepts(&self, index: usize, request: Uuid, action: AccessibleAction) -> bool
+    {
+        self.request == request && self.action(index) == action
+    }
+
     /// @brief 직접 전환과 계획 확인 후 자동 복귀 모두 이전 입력 요청을 만료시킨다.
     fn select(&mut self, selected: Option<usize>)
     {
@@ -183,13 +195,18 @@ impl StudyCriteria
                 ("grid-study-loss-criteria", "손실 기준 편집"),
             ].into_iter().enumerate().map(|(index, (id, title))|
             {
-                let open = selected == Some(index);
+                let action = self.controls.action(index);
+                let open = action == AccessibleAction::Collapse;
                 let button = control(id, title, 42 + index as isize).aria_expanded(open)
                     .when(open, |button| button.bg(rgb(0xdceaf8)).text_color(rgb(0x1157b3)));
-                self.profiles[index].button.track(command(button, cx, move |view, window, cx|
+                let toggle = move |view: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>|
                 {
-                    view.open_study_criterion(index, request, window, cx);
-                }))
+                    view.open_study_criterion(index, request, action, window, cx);
+                };
+                let accessible = cx.listener(move |view, _: &(), window, cx| toggle(view, window, cx));
+                let button = command(button, cx, toggle)
+                    .on_a11y_action(action, move |_, window, cx| accessible(&(), window, cx));
+                self.profiles[index].button.track(button)
             })))
             .when_some(selected, |pane, index|
             {
@@ -259,14 +276,15 @@ impl StudyCriteria
 impl Workspace
 {
     /// @brief 조합 중에는 같은 묶음 닫기와 다른 묶음 열기를 모두 보류한다.
-    fn open_study_criterion(&mut self, index: usize, request: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    fn open_study_criterion(&mut self, index: usize, request: Uuid, action: AccessibleAction,
+        window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(study) = &mut self.grid_study else
         {
             return;
         };
         if self.pane != Pane::GridStudy || study.page != StudyPage::Criteria || study.decision.is_some()
-            || matches!(study.status, PlanStatus::Saved(_)) || study.criteria.controls.request != request
+            || matches!(study.status, PlanStatus::Saved(_)) || !study.criteria.controls.accepts(index, request, action)
         {
             return;
         }
@@ -276,7 +294,7 @@ impl Workspace
             field.focus(window, cx);
             return;
         }
-        if criteria.is_open(index)
+        if action == AccessibleAction::Collapse
         {
             criteria.controls.select(None);
             criteria.profiles[index].button.focus(window, cx);
@@ -293,7 +311,30 @@ impl Workspace
 #[cfg(test)]
 mod tests
 {
-    use super::{ProfileControls, correction};
+    use super::{AccessibleAction::{Collapse, Expand}, ProfileControls, correction};
+
+    /// @brief 포트 열기와 닫기, 방사에서 손실과 포트로 전환할 때 단추별 접근성 동작을 검증한다.
+    #[test]
+    fn profile_actions_follow_expansion_and_reject_previous_requests()
+    {
+        let mut controls = ProfileControls::new();
+        for (index, action, next) in [
+            (0, Expand, Some(0)), (0, Collapse, None), (1, Expand, Some(1)),
+            (2, Expand, Some(2)), (0, Expand, Some(0)),
+        ]
+        {
+            let request = controls.request;
+            assert_eq!(controls.action(index), action);
+            assert!(controls.accepts(index, request, action));
+            assert!(!controls.accepts(index, request, if action == Expand { Collapse } else { Expand }));
+            controls.select(next);
+            assert!(!controls.accepts(index, request, action));
+            for profile in 0..3
+            {
+                assert_eq!(controls.action(profile), if next == Some(profile) { Collapse } else { Expand });
+            }
+        }
+    }
 
     /// @brief 같은 복소 S11 항목의 오류가 원래 묶음을 열어도 접기 전 요청은 되살아나지 않는다.
     #[test]
@@ -310,6 +351,9 @@ mod tests
         let corrected = controls.request;
         assert_ne!(corrected, radiation);
         assert_ne!(corrected, port);
+        assert!(!controls.accepts(profile, radiation, Collapse));
+        assert!(!controls.accepts(0, port, Expand));
+        assert!(controls.accepts(0, corrected, Expand));
         controls.select(Some(profile));
         assert_eq!(controls.request, corrected);
         controls.select(None);
