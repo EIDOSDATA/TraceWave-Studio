@@ -629,7 +629,7 @@ fn apply_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<
                     let message = if from_import {"복소 자료와 측정 기록을 같은 편집 개정에 적용했습니다."}
                         else {"새 측정 기록을 편집 개정에 적용했습니다."};
                     view.notice = Some((message.to_owned(),false));
-                    Some(view.revise_focus.clone())
+                    Some(view.revise_focus.handle())
                 }
                 else
                 {
@@ -668,7 +668,7 @@ fn cancel(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         }
         else
         {
-            Some(view.revise_focus.clone())
+            Some(view.revise_focus.handle())
         }
     }).flatten();
     focus(next,window,cx);

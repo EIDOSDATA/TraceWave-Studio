@@ -14,7 +14,7 @@ mod confirmation;
 
 use super::{Scope, Tab, action, array, status, table};
 use super::comparison::ComparisonView;
-use crate::workspace::{Workspace, control, named_control};
+use crate::workspace::{FocusTarget, Workspace, control, named_control};
 
 const RECORDS_PER_PAGE: usize = 4;
 const FIELDS_PER_PAGE: usize = 6;
@@ -35,11 +35,12 @@ pub(super) struct MeasurementView
     group: usize,
     field_offset: usize,
     notice: Option<(String, bool)>,
+    attachment_check: Option<(Uuid, String, bool)>,
     navigation: Box<navigation::Navigation>,
     editor: Option<editor::Draft>,
     alignment: alignment::AlignmentView,
     create_focus: FocusHandle,
-    revise_focus: FocusHandle,
+    revise_focus: FocusTarget,
     selected_latest: bool,
 }
 
@@ -63,9 +64,9 @@ impl MeasurementView
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {page:Value::Null,detail:Value::Null,selection:Value::Null,group:2,field_offset:0,notice:None,
-            record_generation:Uuid::new_v4(),navigation:Box::new(navigation::Navigation::new(window, cx)),
+            record_generation:Uuid::new_v4(),attachment_check:None,navigation:Box::new(navigation::Navigation::new(window, cx)),
             editor:None,create_focus:cx.focus_handle().tab_index(47).tab_stop(true),
-            alignment:alignment::AlignmentView::new(cx),revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
+            alignment:alignment::AlignmentView::new(cx),revise_focus:FocusTarget::new(51, window, cx),selected_latest:false}
     }
 
     pub(super) fn open(&mut self, project: &Project, scope: Scope)
@@ -111,6 +112,7 @@ impl MeasurementView
     fn select(&mut self, project: &Project, reference: Value)
     {
         self.record_generation = Uuid::new_v4();
+        self.attachment_check = None;
         self.detail = Value::Null;
         self.selection = Value::Null;
         self.selected_latest = array(&self.page["items"]).iter()
@@ -187,15 +189,7 @@ impl MeasurementView
         }
         if let Some((notice, failed)) = &self.notice
         {
-            panel = panel.child(div().id("measurement-notice").accessibility_id("measurement-notice")
-                .role(if *failed
-                {
-                    Role::Alert
-                }
-                else
-                {
-                    Role::Status
-                }).aria_label(notice.clone()).child(notice.clone()));
+            panel = panel.child(measurement_notice(notice, *failed));
         }
         panel
     }
@@ -240,11 +234,12 @@ impl MeasurementView
                         view.error = Some("시료 기록에 고정한 결과와 현재 읽은 원문의 해시가 다릅니다.".to_owned());
                     }
                 })))
-                .when(self.can_edit() && self.selected_latest, |bar| bar.child(control("measurement-revise","시료·교정 기록 수정",51)
-                    .track_focus(&self.revise_focus).on_click(cx.listener(|workspace, _, window, cx|
+                // 초안이 닫히면 도크와 개정 저장 단추가 차지하는 높이를 반영해 수정 위치로 돌아간다.
+                .when(self.can_edit() && self.selected_latest, |bar| bar.child(self.revise_focus.track(
+                    control("measurement-revise","시료·교정 기록 수정",51).on_click(cx.listener(|workspace, _, window, cx|
                     {
                         editor::begin(workspace, &Value::Null, true, window, cx);
-                    }))))
+                    })))))
                 .child(self.navigation.align[1].track(navigation::trigger(
                     control("measurement-align-record", "이 측정 기록의 결과 정렬", 61), cx, |workspace, window, cx|
                     {
@@ -333,6 +328,7 @@ impl MeasurementView
         }
     }
 
+    /// @brief 확인을 요청한 첨부와 해시, 확인 결과를 같은 스크롤 영역으로 묶는다.
     fn evidence(&self, cx: &mut Context<Workspace>) -> Div
     {
         let attachments = array(&self.detail["record"]["attachments"]);
@@ -352,15 +348,45 @@ impl MeasurementView
             let size = attachment["artifact"]["bytes"].as_u64().unwrap_or(0);
             let digest = attachment["artifact"]["sha256"].as_str().unwrap_or_default();
             let label = format!("{title} · {size}바이트 · 원문 확인");
-            panel = panel.child(named_control(format!("measurement-attachment-{index}"),label, index as isize + 67)
-                .on_click(action(cx, move |view, project|
+            let generation = self.record_generation;
+            let target = &self.navigation.attachments[index];
+            let button = named_control(format!("measurement-attachment-{index}"),label, index as isize + 67)
+                .track_focus(&target.handle());
+            let button = navigation::trigger(button, cx, move |workspace, window, cx|
+            {
+                let scroll = workspace.scroll.clone();
+                let focus = workspace.update_results(|view, project|
                 {
-                    view.measurement.notice = Some(match project.read_measurement_attachment(id, &json!({"offset":0,"limit":1}))
+                    let record = &mut view.measurement;
+                    if view.tab != Tab::Measurement || record.has_draft() || GROUPS[record.group].0 != "evidence"
+                        || !same_attachment(&record.detail, record.record_generation, generation, index, id)
                     {
-                        Ok(verified) => (format!("{} 원문 SHA-256을 확인했습니다.",verified["name"].as_str().unwrap_or("첨부")),false),
-                        Err(error) => (error.to_string(),true),
+                        return None;
+                    }
+                    let target = record.navigation.attachments.get(index)?;
+                    if !target.handle().is_rendered(window)
+                    {
+                        return None;
+                    }
+                    record.notice = None;
+                    record.attachment_check = Some(match project.read_measurement_attachment(id, &json!({"offset":0,"limit":1}))
+                    {
+                        Ok(verified) => (id,format!("{} 원문 SHA-256을 확인했습니다.",verified["name"].as_str().unwrap_or("첨부")),false),
+                        Err(error) => (id,error.to_string(),true),
                     });
-                }))).child(status(format!("measurement-attachment-digest-{index}"),format!("SHA-256 {digest}")));
+                    target.reveal_after_layout(&scroll);
+                    Some(target.handle())
+                }).flatten();
+                editor::focus(focus, window, cx);
+            });
+            let mut row = div().min_w_0().flex().flex_col().gap_1().child(button)
+                .child(status(format!("measurement-attachment-digest-{index}"),format!("SHA-256 {digest}")));
+            if let Some((checked, message, failed)) = &self.attachment_check
+                && *checked == id && self.notice.is_none()
+            {
+                row = row.child(measurement_notice(message, *failed));
+            }
+            panel = panel.child(target.track_input(row));
         }
         panel
     }
@@ -372,6 +398,32 @@ impl MeasurementView
             &["필드","확인 내용"],rows.iter().enumerate().map(|(index, item)| (format!("measurement-diagnostic-{index}"),
                 vec![item["field_path"].as_str().unwrap_or_default().to_owned(),item["message"].as_str().unwrap_or_default().to_owned()])).collect()))
     }
+}
+
+/// @brief 포커스 이동 전후 첨부 순서나 조회 기록이 바뀌면 이전 확인 명령은 사용하지 않는다.
+fn same_attachment(detail: &Value, current: Uuid, requested: Uuid, index: usize, id: Uuid) -> bool
+{
+    current == requested && identity(&detail["record"]["attachments"][index]["id"]).ok() == Some(id)
+}
+
+#[test]
+fn attachment_check_requires_the_original_record_and_row()
+{
+    let visit = Uuid::new_v4();
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    let detail = json!({"record":{"attachments":[{"id":first},{"id":second}]}});
+    assert!(same_attachment(&detail, visit, visit, 1, second));
+    assert!(!same_attachment(&detail, Uuid::new_v4(), visit, 1, second));
+    assert!(!same_attachment(&detail, visit, visit, 0, second));
+    assert!(!same_attachment(&detail, visit, visit, 2, second));
+}
+
+fn measurement_notice(message: &str, failed: bool) -> gpui::Stateful<Div>
+{
+    div().id("measurement-notice").accessibility_id("measurement-notice")
+        .role(if failed { Role::Alert } else { Role::Status })
+        .aria_label(message.to_owned()).child(message.to_owned())
 }
 
 fn time_utc() -> i64

@@ -18,6 +18,7 @@ pub(super) struct Navigation
     pub(super) align: [FocusTarget; 2],
     pub(super) alignment_history: ReturnTarget,
     pub(super) reports: Vec<FocusTarget>,
+    pub(super) attachments: Vec<FocusTarget>,
 }
 
 pub(super) struct ReturnTarget
@@ -60,13 +61,14 @@ impl Navigation
             align: [48, 61].map(&mut target),
             alignment_history: ReturnTarget { reference: Value::Null, target: target(100) },
             reports: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 }
 
 impl crate::result_view::ResultView
 {
-    /// @brief 보고서를 처음 열기 전에도 목록의 각 단추를 Tab과 접근성 초점으로 드러낸다.
+    /// @brief 각 보고서와 첨부 원문을 Tab 및 접근성 초점으로 드러낸다.
     pub(crate) fn prepare_comparison_history(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         if self.tab == crate::result_view::Tab::Measurement
@@ -77,6 +79,13 @@ impl crate::result_view::ResultView
             for index in reports.len()..count
             {
                 reports.push(FocusTarget::new(125 + index as isize, window, cx));
+            }
+            let count = array(&self.measurement.detail["record"]["attachments"]).len();
+            let attachments = &mut self.measurement.navigation.attachments;
+            attachments.truncate(count);
+            for index in attachments.len()..count
+            {
+                attachments.push(FocusTarget::new(67 + index as isize, window, cx));
             }
         }
     }
@@ -235,6 +244,7 @@ impl MeasurementView
                     return None;
                 }
                 view.measurement.group = index;
+                view.measurement.attachment_check = None;
                 view.measurement.field_offset = 0;
                 Some(view.measurement.navigation.groups[index].handle())
             })));

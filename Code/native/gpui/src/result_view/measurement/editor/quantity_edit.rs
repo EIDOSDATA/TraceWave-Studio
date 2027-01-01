@@ -114,7 +114,7 @@ impl Quantities
             self.fields[index].render().when(self.invalid == Some(index), |input|
             {
                 let item = &FIELDS[index];
-                let message = format!("{}에 값과 단위를 함께 입력하세요. 단위 {}", item.label, item.units);
+                let message = format!("{} 입력을 확인하세요.\n사용 단위 {}", item.label, item.units);
                 input.child(div().mt_1().id("measurement-quantity-error").accessibility_id("measurement-quantity-error")
                     .role(Role::Alert).aria_label(message.clone()).text_sm().p_2()
                     .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
@@ -198,4 +198,18 @@ fn normalized_text(value: &Value) -> String
         return format!("{} {unit}",value["number"]);
     }
     format!("{value} Hz")
+}
+
+/// @brief 기록 값이 같은 경우에도 재열기에는 시료 검토에서 사용한 자릿수와 단위를 보존한다.
+#[test]
+fn submitted_acquisition_units_survive_normalization_and_unset_values()
+{
+    let power = json!({"text":"0.250", "unit":"mW"});
+    let bandwidth = json!({"text":"3.50", "unit":"kHz"});
+    assert_eq!(submitted_text(&power).as_deref(), Some("0.250 mW"));
+    assert_eq!(submitted_text(&bandwidth).as_deref(), Some("3.50 kHz"));
+    assert_eq!(normalized_text(&json!({"number":0.00025, "unit":"W"})), "0.00025 W");
+    assert_eq!(normalized_text(&json!(3500)), "3500 Hz");
+    assert!(submitted_text(&Value::Null).is_none());
+    assert!(submitted_text(&json!({"text":"3.50"})).is_none());
 }
