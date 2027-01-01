@@ -16,6 +16,9 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 const STATE_FILE: &str = "workspace-jobs.json";
 const MAX_PROJECTS: usize = 32;
 
@@ -296,14 +299,21 @@ impl Workspace
 
 impl Project
 {
-    /// @brief 선택한 폴더 아래에 빈 설계의 첫 저장 개정을 원자적으로 게시한다.
-    pub fn create_desktop_blank(parent: &Path, folder: &str, name: &str, unit: LengthDisplayUnit) -> Result<PathBuf>
+    /// @brief 새 프로젝트의 미리보기와 저장에서 같은 규칙으로 하위 폴더 이름 하나만 허용한다.
+    pub fn validate_desktop_folder_name(folder: &str) -> Result<()>
     {
-        validate_project_name(name)?;
         if folder.contains('/') || validate_path(folder).is_err()
         {
             return Err(Error::Schema("새 프로젝트 폴더 이름을 확인하십시오."));
         }
+        Ok(())
+    }
+
+    /// @brief 선택한 폴더 아래에 빈 설계의 첫 저장 개정을 원자적으로 게시한다.
+    pub fn create_desktop_blank(parent: &Path, folder: &str, name: &str, unit: LengthDisplayUnit) -> Result<PathBuf>
+    {
+        validate_project_name(name)?;
+        Self::validate_desktop_folder_name(folder)?;
         let parent = parent.canonicalize()?;
         if existing_alias(&parent, folder)?.is_some()
         {

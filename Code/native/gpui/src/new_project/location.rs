@@ -30,7 +30,62 @@ pub(super) fn folder_name<'a>(name: &'a str, folder: &'a str) -> &'a str
     }
 }
 
-/// @brief 미리보기에서는 경로 이탈을 표시하지 않고 실제 명명·중복 검증은 코어에 맡긴다.
+/// @brief 저장과 같은 코어 검사에 실패했을 때만 입력값에 맞는 수정 방법을 표시한다.
+pub(super) fn folder_issue(leaf: &str) -> Option<&'static str>
+{
+    if tracewave_core::Project::validate_desktop_folder_name(leaf).is_ok()
+    {
+        return None;
+    }
+    Some(if leaf.is_empty()
+    {
+        "프로젝트 이름 또는 폴더 이름을 입력하세요."
+    }
+    else if leaf.chars().count() > 255
+    {
+        "프로젝트 이름은 유지하고 폴더 이름을 255자 이내로 지정하세요."
+    }
+    else if matches!(leaf, "." | "..") || leaf.contains(['/', '\\', ':'])
+    {
+        "경로 대신 상위 폴더 안에 만들 폴더 이름만 입력하세요."
+    }
+    else if leaf.ends_with(['.', ' '])
+    {
+        "폴더 이름 끝의 마침표나 공백을 지우세요."
+    }
+    else if leaf.chars().any(|ch| ch < ' ' || "<>\"|?*".contains(ch))
+    {
+        "폴더 이름에서 제어 문자와 < > \" | ? * 문자를 빼세요."
+    }
+    else
+    {
+        "Windows 예약 이름입니다. 다른 폴더 이름을 지정하세요."
+    })
+}
+
+/// @brief 오류를 낸 값만 추적한다. 직접 지정한 폴더는 프로젝트 표시 이름과 독립적이다.
+pub(super) enum Rejected
+{
+    Name(String),
+    Folder(String),
+    Composing,
+}
+
+impl Rejected
+{
+    /// @brief 선택 이동이나 조합 중인 글자로는 오류를 해제하지 않는다.
+    pub(super) fn changed(&self, name: Option<&str>, folder: Option<&str>) -> bool
+    {
+        match self
+        {
+            Self::Name(value) => name.is_some_and(|now| now != value),
+            Self::Folder(value) => name.zip(folder).is_some_and(|(name, folder)| folder_name(name, folder) != value),
+            Self::Composing => name.is_some() && folder.is_some(),
+        }
+    }
+}
+
+/// @brief 폴더 이름이 유효할 때만 결과 경로를 표시하고 실제 중복 검사는 게시 시점에 수행한다.
 pub(super) fn preview(parent: Option<&Path>, name: Option<&str>, folder: Option<&str>) -> String
 {
     let Some(parent) = parent else
@@ -42,13 +97,9 @@ pub(super) fn preview(parent: Option<&Path>, name: Option<&str>, folder: Option<
         return "입력 조합을 마치면 저장할 경로를 표시합니다.".to_owned();
     };
     let leaf = folder_name(name, folder);
-    if leaf.is_empty()
+    if let Some(issue) = folder_issue(leaf)
     {
-        return "프로젝트 이름 또는 폴더 이름을 입력하세요.".to_owned();
-    }
-    if matches!(leaf, "." | "..") || leaf.contains(['/', '\\', ':'])
-    {
-        return "폴더 이름에는 드라이브나 경로를 넣을 수 없습니다. 저장할 하위 폴더 이름만 지정하세요.".to_owned();
+        return issue.to_owned();
     }
     format!("생성할 폴더 · {}", display_path(&parent.join(leaf)))
 }

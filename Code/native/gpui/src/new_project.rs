@@ -8,6 +8,9 @@ use crate::{Studio, note::Note, workspace::{control, label, named_control}};
 
 mod layout;
 mod location;
+mod unit;
+
+use location::Rejected;
 
 #[cfg(test)]
 mod tests;
@@ -17,9 +20,11 @@ pub(super) struct NewProject
     name: Entity<Note>,
     folder_name: Entity<Note>,
     folder_button: FocusHandle,
+    folder_target: crate::scroll_target::Target,
     parent: Option<PathBuf>,
     length_unit: LengthDisplayUnit,
     publishing: bool,
+    rejected: Option<Rejected>,
     scroll: ScrollHandle,
     unit_focus: [FocusHandle; 3],
 }
@@ -34,14 +39,29 @@ impl NewProject
             .with_tab_index(7));
         let scroll = ScrollHandle::new();
         let folder_button = cx.focus_handle().tab_index(6).tab_stop(true);
-        let unit_focus = std::array::from_fn(|index| cx.focus_handle().tab_index(8 + index as isize).tab_stop(true));
+        let length_unit = LengthDisplayUnit::default();
+        let unit_focus = std::array::from_fn(|index|
+        {
+            cx.focus_handle().tab_index(8 + index as isize).tab_stop(LengthDisplayUnit::CHOICES[index] == length_unit)
+        });
         for field in [&name, &folder_name]
         {
-            cx.observe(field, |_, _, cx| cx.notify()).detach();
+            cx.observe(field, |studio, _, cx|
+            {
+                if let Some(draft) = &mut studio.new_project
+                    && let Some(rejected) = &draft.rejected
+                    && rejected.changed(draft.name.read(cx).committed_value(), draft.folder_name.read(cx).committed_value())
+                {
+                    draft.rejected = None;
+                    draft.folder_target.request();
+                    studio.error = None;
+                }
+                cx.notify();
+            }).detach();
         }
         let name_focus = name.read(cx).focus.clone();
-        let folder_focus = folder_name.read(cx).focus.clone();
-        for (index, focus) in [&name_focus, &folder_button, &folder_focus].into_iter().enumerate()
+        let folder_target = crate::scroll_target::Target::new(folder_name.read(cx).focus.clone(), window, cx);
+        for (index, focus) in [&name_focus, &folder_button].into_iter().enumerate()
             .chain(unit_focus.iter().map(|focus| (3, focus)))
         {
             let handle = scroll.clone();
@@ -52,8 +72,8 @@ impl NewProject
             }).detach();
         }
         Self {
-            name, folder_name, folder_button, scroll, unit_focus, parent: None,
-            length_unit: LengthDisplayUnit::default(), publishing: false,
+            name, folder_name, folder_button, folder_target, scroll, unit_focus, parent: None,
+            length_unit, publishing: false, rejected: None,
         }
     }
 
@@ -61,6 +81,7 @@ impl NewProject
     pub(super) fn finish_folder_selection(&mut self, chosen: Result<Option<PathBuf>, String>,
         window: &mut Window, cx: &mut Context<Studio>) -> Option<String>
     {
+        self.rejected = None;
         match chosen
         {
             Ok(Some(parent)) =>
@@ -131,24 +152,30 @@ impl Studio
         {
             return;
         };
+        draft.rejected = None;
         let name = draft.name.read(cx).committed_value();
         let folder = draft.folder_name.read(cx).committed_value();
         let (Some(name), Some(folder)) = (name, folder) else
         {
+            draft.rejected = Some(Rejected::Composing);
             self.error = Some("한글 조합을 확정하거나 취소한 뒤 만드십시오.".to_owned());
             cx.notify();
             return;
         };
         if name.trim().is_empty()
         {
+            draft.rejected = Some(Rejected::Name(name.to_owned()));
             draft.name.read(cx).focus.clone().focus(window, cx);
+            draft.name.update(cx, |input, cx| input.select_for_correction(window, cx));
             self.error = Some("프로젝트 이름을 입력하십시오.".to_owned());
             cx.notify();
             return;
         }
         if name.chars().count() > 256 || name.contains('\0')
         {
+            draft.rejected = Some(Rejected::Name(name.to_owned()));
             draft.name.read(cx).focus.clone().focus(window, cx);
+            draft.name.update(cx, |input, cx| input.select_for_correction(window, cx));
             self.error = Some("프로젝트 이름을 1~256자로 입력하세요. (E_SCHEMA)".to_owned());
             cx.notify();
             return;
@@ -161,6 +188,15 @@ impl Studio
             return;
         };
         let folder = location::folder_name(name, folder).to_owned();
+        if let Some(issue) = location::folder_issue(&folder)
+        {
+            draft.rejected = Some(Rejected::Folder(folder));
+            draft.folder_name.read(cx).focus.clone().focus(window, cx);
+            draft.folder_name.update(cx, |input, cx| input.select_for_correction(window, cx));
+            self.error = Some(format!("{issue} (E_SCHEMA)"));
+            cx.notify();
+            return;
+        }
         let name = name.to_owned();
         let length_unit = draft.length_unit;
         self.error = None;
@@ -198,7 +234,12 @@ impl Studio
                 if let Some(draft) = &mut self.new_project
                 {
                     draft.publishing = false;
+                    draft.folder_target.request();
+                    let name = draft.name.read(cx).value();
+                    let folder = draft.folder_name.read(cx).value();
+                    draft.rejected = Some(Rejected::Folder(location::folder_name(name, folder).to_owned()));
                     draft.folder_name.read(cx).focus.clone().focus(window, cx);
+                    draft.folder_name.update(cx, |input, cx| input.select_for_correction(window, cx));
                 }
                 self.error = Some(location::creation_error(&error));
             }

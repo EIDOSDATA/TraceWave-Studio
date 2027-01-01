@@ -34,6 +34,7 @@ impl NewProject
                 .when(!self.publishing, |title|
                 {
                     title.child(control("new-project-close", "닫기", 13)
+                        .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
                         .on_click(cx.listener(|studio, _, window, cx| studio.cancel_new_project(window, cx))))
                 }));
         if self.publishing
@@ -46,6 +47,11 @@ impl NewProject
             |path| format!("저장 위치 · {}", crate::recent_projects::display_path(path)));
         let preview = location::preview(self.parent.as_deref(), self.name.read(cx).committed_value(),
             self.folder_name.read(cx).committed_value());
+        // @brief 고정 오류에 이미 표시한 이름 규칙을 반복하지 않는다. 충돌한 실제 경로는 계속 보여 준다.
+        let show_preview = !matches!(&self.rejected, Some(Rejected::Folder(leaf))
+            if location::folder_issue(leaf).is_some());
+        let folder = div().w_full().flex().flex_col().gap_1().child(self.folder_name.clone())
+            .when(show_preview, |field| field.child(label("new-project-preview", preview)));
         let body = div().id("new-project-fields").accessibility_id("new-project-fields")
             .role(Role::Group).aria_label("프로젝트 이름과 저장 위치")
             .min_h_0().flex_1().flex().flex_col().gap_3().p_3().overflow_y_scroll().track_scroll(&self.scroll)
@@ -53,9 +59,9 @@ impl NewProject
             .child(div().flex_none().flex().flex_wrap().items_center().gap_2()
                 .child(label("new-project-parent", parent).flex_1().min_w(px(186.)))
                 .child(control("new-project-choose-parent", "폴더 선택", 6).track_focus(&self.folder_button)
+                    .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
                     .on_click(cx.listener(Studio::choose_project))))
-            .child(div().flex_none().flex().flex_col().gap_1().child(self.folder_name.clone())
-                .child(label("new-project-preview", preview)))
+            .child(self.folder_target.track(&self.scroll, folder).flex_none())
             .child(self.units(cx))
             .child(label("new-project-unset",
                 "주파수와 물성은 자동으로 채우지 않습니다. 생성 후 설계 목표와 기판, 형상을 입력하세요.".to_owned())
@@ -76,27 +82,39 @@ impl NewProject
     /// @brief 선택한 표시 단위와 시작 방식을 명시하고 물리량의 미정 상태는 그대로 둔다.
     fn units(&self, cx: &mut Context<Studio>) -> Div
     {
-        let group = div().id("new-project-length-unit").accessibility_id("new-project-length-unit").role(Role::Group)
+        let group = div().id("new-project-length-unit").accessibility_id("new-project-length-unit").role(Role::RadioGroup)
             .aria_label("표시 길이 단위").flex().flex_wrap().items_center().gap_2().child("표시 길이 단위")
             .children(LengthDisplayUnit::CHOICES.into_iter().enumerate().map(|(index, unit)|
             {
                 let id = unit.symbol();
                 let (symbol, title) = unit_caption(unit);
                 let selected = self.length_unit == unit;
-                named_control(format!("new-project-unit-{id}"), symbol, 8 + index as isize)
-                    .track_focus(&self.unit_focus[index])
-                    .aria_label(format!("{title} ({symbol})")).aria_selected(selected)
+                let (mark, state) = if selected
+                {
+                    ("●", gpui::accesskit::Toggled::True)
+                }
+                else
+                {
+                    ("○", gpui::accesskit::Toggled::False)
+                };
+                named_control(format!("new-project-unit-{id}"), format!("{mark} {symbol}"), 8 + index as isize)
+                    .track_focus(&self.unit_focus[index]).role(Role::RadioButton)
+                    .aria_label(format!("{title} ({symbol})")).aria_selected(selected).aria_toggled(state)
+                    .border_color(rgb(0x647b92))
                     .when(selected, |button| button.bg(rgb(0xe3f0ff)).border_color(rgb(BLUE))
-                        .aria_label(format!("{title} ({symbol}) · 선택됨")).underline())
+                        .aria_label(format!("{title} ({symbol}) · 선택됨")))
+                    .focus(|style| style.border_color(rgb(0x0b2545)).underline())
+                    .on_key_down(cx.listener(move |studio, event: &KeyDownEvent, window, cx|
+                    {
+                        if let Some(next) = Self::adjacent_unit(index, &event.keystroke)
+                        {
+                            cx.stop_propagation();
+                            studio.select_new_project_unit(next, window, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |studio, _, window, cx|
                     {
-                        if let Some(draft) = &mut studio.new_project
-                            && !draft.publishing && !studio.choosing_project
-                        {
-                            draft.length_unit = unit;
-                            draft.unit_focus[index].focus(window, cx);
-                            cx.notify();
-                        }
+                        studio.select_new_project_unit(index, window, cx);
                     }))
             }));
         div().flex_none().flex().flex_wrap().items_center().gap_3()
@@ -112,6 +130,7 @@ impl NewProject
             .child(label("new-project-summary", format!("빈 설계 · 표시 단위 {}", unit_caption(self.length_unit).0))
                 .flex_1().min_w(px(150.)))
             .child(control("cancel-new-project", "취소", 11)
+                .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
                 .on_click(cx.listener(|studio, _, window, cx| studio.cancel_new_project(window, cx))))
             .child(control_frame_base("create-new-project", "프로젝트 만들기", 12)
                 .bg(rgb(BLUE)).text_color(rgb(0xffffff)).border_2().border_color(rgb(BLUE))
