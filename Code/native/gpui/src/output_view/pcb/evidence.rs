@@ -147,6 +147,12 @@ impl OutputView
         {
             basis = basis.when_some(self.display_basis(), |panel, current| panel.child(current));
         }
+        // 같은 보드도 동박을 다시 채우거나 프로젝트의 최소 치수를 바꾸면 검사 결과가 달라진다.
+        if format == "kicad_pcb"
+        {
+            basis = basis.child(label("pcb-kicad-drc-conditions",
+                "KiCad에서 동박을 다시 채우고 설계 규칙을 검사하세요. 최소 환형 폭과 간격은 제조 기준과 대조하세요.".to_owned()));
+        }
         let profile = self.preview["profile"].as_str().unwrap_or("검토 전");
         basis = basis.when(self.pcb.tab == Tab::Gerber, |panel|
         {

@@ -71,7 +71,7 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
     }
     let mut links = links.iter().peekable();
     let table = table::render_rows("pcb-job-plan", "생성 전의 제조 파일과 등록 자료", plan::entries(files),
-        selected, |index, cell, description|
+        selected.map(|index| (index, &view.pcb.file_row)), |index, cell, description|
         {
             let Some((source, pair)) = source.as_ref().zip(links.next_if(|pair| pair.file_index == index)) else
             {

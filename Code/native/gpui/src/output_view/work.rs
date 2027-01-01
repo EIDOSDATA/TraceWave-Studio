@@ -10,13 +10,21 @@ pub(super) struct OutputWork
 {
     pending: Option<Value>,
     watching: bool,
+    completed: FocusTarget,
+    dismiss: FocusTarget,
 }
 
 impl OutputWork
 {
-    pub(super) fn new() -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self {pending:None,watching:false}
+        Self
+        {
+            pending: None,
+            watching: false,
+            completed: FocusTarget::new(188, window, cx),
+            dismiss: FocusTarget::new(189, window, cx),
+        }
     }
 
     /// @brief 게시 또는 재검수 영수증을 닫기 전에는 새 작업을 받지 않는다.
@@ -195,8 +203,8 @@ impl OutputView
         }
         else
         {
-            row = row.child(div().flex().flex_wrap().gap_2()
-                .child(control("output-open-completed","이 작업의 보존 기록",188).on_click(work_action(cx,move |view,project,cx| {
+            let open = control("output-open-completed","이 작업의 보존 기록",188)
+                .on_click(work_action(cx,move |view,project,cx| {
                     let format = view.work.format().ok_or(Error::Integrity("보존한 작업의 출력 형식이 없습니다."))?;
                     if view.format != format
                     {
@@ -206,12 +214,18 @@ impl OutputView
                     view.detail = project.export_get(job)?;
                     view.details_open = false;
                     Ok(())
-                })))
-                .child(control("output-dismiss-receipt","접수 상태 닫기",189).on_click(work_action(cx,move |view,project,_| {
+                }));
+            let dismiss = control("output-dismiss-receipt","접수 상태 닫기",189)
+                .on_click(work_action(cx,move |view,project,_| {
                     project.acknowledge_desktop_output(job)?;
                     view.work.pending = None;
                     Ok(())
-                }))));
+                }));
+            // 그림에서 Tab으로 돌아오면 완료 상태도 함께 읽고, 긴 오류가 있으면 단추를 먼저 보인다.
+            let actions = div().flex().flex_wrap().gap_2()
+                .child(open.track_focus(&self.work.completed.handle()))
+                .child(self.work.dismiss.track(dismiss));
+            row = self.work.completed.track_trailing_preview(row.child(actions));
         }
         Some(row)
     }

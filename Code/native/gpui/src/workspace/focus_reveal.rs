@@ -79,6 +79,28 @@ impl FocusTarget
         self.track_element(element, false)
     }
 
+    /// @brief 세로로 쌓인 출력 원본은 안쪽 목록의 선택 행과 그 목록을 담은 본문을 함께 드러낸다.
+    pub(crate) fn track_in_panel(&self, element: Stateful<Div>, panel: &ScrollHandle) -> Div
+    {
+        let pending = self.pending.clone();
+        let handle = self.handle.clone();
+        let panel = panel.clone();
+        div().min_w_0().child(element.track_focus(&self.handle))
+            .on_children_prepainted(move |bounds, window, _|
+            {
+                if let (Some(page), Some(row)) = (pending.take(), bounds.first())
+                    && handle.is_focused(window)
+                {
+                    let area = panel.bounds();
+                    adjust(&panel, *row, false, window);
+                    if nested_panel(page.bounds(), area)
+                    {
+                        adjust(&page, area, false, window);
+                    }
+                }
+            })
+    }
+
     /// @brief 긴 결과는 제목 아래의 내용도 보이도록 읽기 시작점을 위에 둔다.
     pub(crate) fn track_section(&self, element: Stateful<Div>) -> Div
     {
@@ -149,6 +171,12 @@ impl FocusTarget
     }
 }
 
+/// @brief 왼쪽에 독립된 목록을 탐색할 때는 옆의 도면이나 교환 그림을 이동하지 않는다.
+fn nested_panel(page: Bounds<Pixels>, panel: Bounds<Pixels>) -> bool
+{
+    panel.size.width > px(0.) && panel.left() >= page.left() && panel.right() <= page.right()
+}
+
 /// @brief 좌우 또는 상하 배치에서 두 영역과 위아래 여백이 실제 본문에 들어가는지 판정한다.
 fn group_region(
     children: &[Bounds<Pixels>], height: Pixels, preferred: fn(&[Bounds<Pixels>]) -> Option<&Bounds<Pixels>>,
@@ -209,8 +237,23 @@ fn offset_delta(top: Pixels, bottom: Pixels, row_top: Pixels, row_bottom: Pixels
 #[cfg(test)]
 mod tests
 {
-    use super::{Bounds, group_region, offset_delta, px};
+    use super::{Bounds, group_region, nested_panel, offset_delta, px};
     use gpui::{point, size};
+
+    /// @brief 본문 위로 벗어난 원본 목록과 왼쪽에 고정된 목록을 구분한다.
+    #[test]
+    fn stacked_source_list_reveals_both_the_row_and_the_panel()
+    {
+        let page = Bounds::new(point(px(210.), px(512.)), size(px(1038.), px(435.)));
+        let panel = Bounds::new(point(px(225.), px(527.)), size(px(1008.), px(258.)));
+        assert!(nested_panel(page, panel));
+        assert_eq!(offset_delta(panel.top(), panel.bottom(), px(816.), px(874.)), px(-89.));
+        let above = Bounds::new(point(px(225.), px(-527.)), panel.size);
+        assert!(nested_panel(page, above));
+        assert!(offset_delta(page.top(), page.bottom(), above.top(), above.bottom()) > px(0.));
+        let beside = Bounds::new(point(px(10.), px(512.)), size(px(200.), px(435.)));
+        assert!(!nested_panel(page, beside));
+    }
 
     /// @brief 표가 길어질 때 그림까지 화면 아래로 밀려나지 않도록 경계 높이와 양쪽 배치를 비교한다.
     #[test]
@@ -224,6 +267,39 @@ mod tests
         assert_eq!(preview_region(&[table, below], px(611.)), Some(below));
         assert_eq!(preview_region(&[table, beside], px(312.)), Some(table.union(&beside)));
         assert_eq!(preview_region(&[], px(500.)), None);
+    }
+
+    /// @brief Gerber 왕복 때 표시 층 제목과 하부 동박을 함께 드러내고 좁으면 현재 행을 우선한다.
+    #[test]
+    fn manufacturing_list_keeps_previous_file_and_layer_heading_when_possible()
+    {
+        let lower = Bounds::new(point(px(241.), px(465.)), size(px(239.), px(42.)));
+        let upper = Bounds::new(point(px(241.), px(521.)), size(px(239.), px(42.)));
+        let files = [lower, upper];
+        let pair = group_region(&files, px(435.), |items| items.last()).unwrap();
+        assert_eq!(offset_delta(px(512.), px(947.), pair.top(), pair.bottom()), px(47.));
+        assert_eq!(group_region(&files, px(90.), |items| items.last()), Some(upper));
+        let mapping = Bounds::new(point(px(597.), px(268.)), size(px(1045.), px(587.)));
+        let preview = Bounds::new(point(px(1657.), px(373.)), size(px(608.), px(421.)));
+        let group = group_region(&[mapping, preview], px(1156.), |items| items.last()).unwrap();
+        assert_eq!(offset_delta(px(338.), px(1494.), group.top(), group.bottom()), px(70.));
+    }
+
+    /// @brief 출력 그림에서 접수 기록으로 이동하면 두 단추와 완료 상태를 함께 드러낸다.
+    #[test]
+    fn receipt_actions_reveal_the_status_above_the_board_or_footprint()
+    {
+        for y in [125., -4.]
+        {
+            let status = Bounds::new(point(px(241.), px(y - 57.)), size(px(976.), px(42.)));
+            let actions = Bounds::new(point(px(241.), px(y)), size(px(495.), px(58.)));
+            let parts = [status, actions];
+            let group = group_region(&parts, px(435.), |items| items.last()).unwrap();
+            let shift = offset_delta(px(512.), px(947.), group.top(), group.bottom());
+            assert_eq!(status.top() + shift, px(512.));
+            assert!(actions.bottom() + shift <= px(947.));
+            assert_eq!(group_region(&parts, px(100.), |items| items.last()), Some(actions));
+        }
     }
 
     /// @brief 작업 이벤트가 한 줄만 넘쳐도 제목 대신 가운데 조회 단추를 먼저 보여 준다.

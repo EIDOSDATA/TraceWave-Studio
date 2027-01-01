@@ -134,10 +134,12 @@ impl OutputView
         if selected
         {
             let cursor = source.clone();
-            return self.pcb.file_row.track(button.on_key_down(cx.listener(move |view, event, window, cx|
-            {
-                file_key(view, &cursor, event, window, cx);
-            })));
+            // 배치 뒤의 스크롤은 앞의 파일과 현재 행을 함께 측정하는 표에 맡긴다.
+            return div().min_w_0().child(button.track_focus(&self.pcb.file_row.handle())
+                .on_key_down(cx.listener(move |view, event, window, cx|
+                {
+                    file_key(view, &cursor, event, window, cx);
+                })));
         }
         div().min_w_0().child(button)
     }

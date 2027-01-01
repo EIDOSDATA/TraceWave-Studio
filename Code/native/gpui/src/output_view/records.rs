@@ -19,14 +19,16 @@ impl OutputView
         let mut view = div().flex().flex_col().gap_2().child(section_title("출력 원본").text_sm().bg(rgb(0xf4f7fb)).p_2())
             .child(label("output-current",format!("현재 편집 · {current}")))
             .when(dirty,|view| view.child(label("output-dirty","새 원본을 고정하려면 현재 편집 개정을 저장하십시오.".to_owned())))
-            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",28).on_click(drawing_change(cx,|view,project,_| view.freeze(project)))))
+            .when(!dirty,|view| view.child(self.panels.source_button(28, control("output-seal","저장 개정 고정",28)
+                .on_click(drawing_change(cx,|view,project,_| view.freeze(project))))))
             .child(label("output-source-count",format!("봉인 원본 {}건",self.context["snapshot_total"].as_u64().unwrap_or(0))));
         for (index,snapshot) in rows(&self.context["snapshots"]).iter().enumerate()
         {
             let selected = self.snapshot.as_ref().is_some_and(|row| row["snapshot_id"] == snapshot["snapshot_id"]);
             let snapshot = snapshot.clone();
-            let button = choice(format!("output-snapshot-{index}"), line(&snapshot), selected, 29 + index as isize);
-            view = view.child(command(button, cx, move |view, project, cx|
+            let order = 29 + index as isize;
+            let button = choice(format!("output-snapshot-{index}"), line(&snapshot), selected, order);
+            let action = command(button, cx, move |view, project, cx|
             {
                 if !view.snapshot.as_ref().is_some_and(|old| same_snapshot(old, &snapshot))
                     && let Some(focus) = view.pending_pin_focus(cx)
@@ -35,13 +37,14 @@ impl OutputView
                 }
                 view.pick_snapshot(project, snapshot.clone(), offset)?;
                 Ok(None)
-            }));
+            });
+            view = view.child(self.panels.source_button(order, action));
         }
         view.child(div().flex().flex_wrap().gap_2()
-            .when(offset > 0,|line| line.child(control("output-snapshot-back","이전 원본",54)
-                .on_click(action(cx,move |view,project,_| view.read_context(project,offset.saturating_sub(25))))))
-            .when_some(self.context["snapshot_next_offset"].as_u64(),|line,next| line.child(control("output-snapshot-more","다음 원본",55)
-                .on_click(action(cx,move |view,project,_| view.read_context(project,next as usize))))))
+            .when(offset > 0,|line| line.child(self.panels.source_button(54, control("output-snapshot-back","이전 원본",54)
+                .on_click(action(cx,move |view,project,_| view.read_context(project,offset.saturating_sub(25)))))))
+            .when_some(self.context["snapshot_next_offset"].as_u64(),|line,next| line.child(self.panels.source_button(55,
+                control("output-snapshot-more","다음 원본",55).on_click(action(cx,move |view,project,_| view.read_context(project,next as usize)))))))
     }
 
     /// @brief 현재 형식의 이력을 열 때만 기록을 조회하고 기존 편집 초안은 유지한다.
@@ -60,8 +63,9 @@ impl OutputView
             };
             let name = self.record_title(row);
             let title = format!("{name} · {} · {}",state(&row["state"]),date(&row["created_at"]));
-            let button = choice(format!("output-record-{index}"), title, row["job_id"] == self.detail["job_id"], 80 + index as isize);
-            records = records.child(command(button, cx, move |view, project, _|
+            let order = 80 + index as isize;
+            let button = choice(format!("output-record-{index}"), title, row["job_id"] == self.detail["job_id"], order);
+            let action = command(button, cx, move |view, project, _|
             {
                 let detail = project.export_get(id)?;
                 if view.detail["job_id"] != detail["job_id"]
@@ -71,13 +75,14 @@ impl OutputView
                 view.detail = detail;
                 view.details_open = false;
                 Ok(Some(view.close_focus.handle()))
-            }));
+            });
+            records = records.child(self.panels.source_button(order, action));
         }
         records.child(div().flex().flex_wrap().gap_2()
-            .when(start > 0,|line| line.child(control("output-record-back","이전 출력",106)
-                .on_click(action(cx,move |view,project,_| view.read_history(project,start.saturating_sub(25))))))
-            .when_some(self.history["next_offset"].as_u64(),|line,next| line.child(control("output-record-more","다음 출력",107)
-                .on_click(action(cx,move |view,project,_| view.read_history(project,next as usize))))))
+            .when(start > 0,|line| line.child(self.panels.source_button(106, control("output-record-back","이전 출력",106)
+                .on_click(action(cx,move |view,project,_| view.read_history(project,start.saturating_sub(25)))))))
+            .when_some(self.history["next_offset"].as_u64(),|line,next| line.child(self.panels.source_button(107,
+                control("output-record-more","다음 출력",107).on_click(action(cx,move |view,project,_| view.read_history(project,next as usize)))))))
     }
 
     /// @brief 제조 출력과 재검수의 동일한 형식 이름을 보존 기록에 표시한다.

@@ -42,12 +42,13 @@ pub(super) fn render(id: &'static str, title: &'static str, entries: Vec<Row>) -
 
 /// @brief 보존 기록은 읽기 전용으로 두고 현재 검토에서만 파일 이름에 이동 동작을 연결한다.
 pub(super) fn render_rows(
-    id: &'static str, title: &'static str, entries: Vec<Row>, selected: Option<usize>,
+    id: &'static str, title: &'static str, entries: Vec<Row>, selection: Option<(usize, &FocusTarget)>,
     mut first: impl FnMut(usize, Stateful<Div>, &str) -> Div,
 ) -> Stateful<Div>
 {
     let header = ["포함 파일","역할과 극성","생성 여부와 해시","검수 근거"];
-    div().id(id).accessibility_id(id).role(Role::Table).aria_label(title)
+    let selected = selection.map(|(index, _)| index);
+    let mut table = div().id(id).accessibility_id(id).role(Role::Table).aria_label(title)
         .aria_column_count(4).aria_row_count(entries.len() + 1)
         .w_full().min_w_0().border_1().border_color(rgb(0xd5deea)).text_sm()
         .child(div().id(format!("{id}-header")).role(Role::Row).aria_row_index(0)
@@ -56,6 +57,16 @@ pub(super) fn render_rows(
             {
                 div().id(format!("{id}-header-{index}")).role(Role::ColumnHeader)
                     .aria_column_index(index).aria_label(text).min_w_0().col_span(span).child(text)
-            })))
-        .children(entries.into_iter().enumerate().map(|(index,entry)| row(index, entry, selected == Some(index), &mut first)))
+            })));
+    let mut rows = entries.into_iter().enumerate().map(|(index, entry)|
+    {
+        row(index, entry, selected == Some(index), &mut first)
+    });
+    if let Some((index, focus)) = selection
+    {
+        // 표시 층에 도달하면 앞선 파일도 바로 누를 수 있게 한다. 넘칠 때는 현재 행을 먼저 노출한다.
+        let group = div().w_full().min_w_0().children(rows.by_ref().take(index + 1));
+        table = table.child(focus.track_trailing_preview(group));
+    }
+    table.children(rows)
 }

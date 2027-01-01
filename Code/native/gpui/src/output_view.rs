@@ -119,7 +119,7 @@ impl OutputView
             annotations:annotation_form::Form::new(window, cx),preview:Value::Null,page:0,
             visit: visit::Visit::default(),
             viewport: viewport::Viewport::default(),
-            panels: workbench::Panels::new(),
+            panels: workbench::Panels::new(window, cx),
             order_focus: std::array::from_fn(|index| FocusTarget::new(260 + index as isize, window, cx)),
             review_focus: FocusTarget::new(180, window, cx),
             close_focus: FocusTarget::new(181, window, cx),
@@ -128,7 +128,7 @@ impl OutputView
             pcb: pcb::State::new(window, cx),
             previous_page,next_page,paper_focus,paper_anchor,paper_area:scroll.clone(),_paper_scroll:paper_scroll,
             step: step::StepView::new(scroll, window, cx),
-            detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new(),
+            detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new(window, cx),
         };
         view.refresh(project);
         view.options = view.context["default_options"].clone();

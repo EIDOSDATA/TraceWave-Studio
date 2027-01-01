@@ -8,14 +8,35 @@ pub(super) struct Panels
 {
     left: ScrollHandle,
     right: ScrollHandle,
+    source_rows: Vec<FocusTarget>,
+    record_rows: Vec<FocusTarget>,
 }
 
 impl Panels
 {
     /// @brief 도면의 현재 쪽과 별도로 스크롤 위치를 유지한다.
-    pub(super) fn new() -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { left: ScrollHandle::new(), right: ScrollHandle::new() }
+        // 원본과 이력은 각각 한 쪽에 25행이며 앞뒤 이동과 저장 개정 고정도 같은 목록에 있다.
+        Self
+        {
+            left: ScrollHandle::new(),
+            right: ScrollHandle::new(),
+            source_rows: (28..=55).map(|order| FocusTarget::new(order, window, cx)).collect(),
+            record_rows: (80..=107).map(|order| FocusTarget::new(order, window, cx)).collect(),
+        }
+    }
+
+    /// @brief 화면에 보이는 봉인 원본 또는 보존 출력 단추를 기존 탭 순서대로 추적한다.
+    pub(super) fn source_button(&self, order: isize, button: Stateful<Div>) -> Div
+    {
+        let target = match order
+        {
+            28..=55 => &self.source_rows[(order - 28) as usize],
+            80..=107 => &self.record_rows[(order - 80) as usize],
+            _ => return div().min_w_0().child(button),
+        };
+        target.track_in_panel(button, &self.left)
     }
 }
 

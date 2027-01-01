@@ -209,17 +209,18 @@ impl OutputView
             .when(layers.len() > PAGE, |panel| panel.child(list.navigation(layers.len(), true, cx)));
         if !cam
         {
-            return kicad::layout(picture, mapping, active, count, footprint, &self.pcb.picture);
+            return kicad::layout(picture, mapping, active, count, footprint, &self.pcb.picture, &self.pcb.kicad_scope);
         }
         let selected = uuid(&meta["view_layer_id"]);
         let active_file = links.iter().find(|pair| Some(pair.layer) == selected);
         let find = active_file.and_then(|_| self.file_button(cx));
-        div().w_full().min_w_0().flex().flex_col().gap_1()
+        let correspondence = div().w_full().min_w_0().flex().flex_col().gap_1()
             .child(div().flex().flex_wrap().gap_2()
                 .child(label("pcb-display-layer", format!("표시 층 {active} · 그림에서 방향키로 전환")))
                 .child(label("pcb-layer-count", count)))
             .child(label("pcb-layer-heading", "Gerber 교환 · 원본 층과 제조 파일".to_owned()))
-            .child(gerber::layout(mapping, picture, active_file, files, &self.pcb.picture, find))
+            .child(mapping);
+        gerber::layout(correspondence, picture, active_file, files, &self.pcb.picture, find)
     }
 
     /// @brief 실제 파일 대응과 극성을 원래 항목에 묶고 접근성 이름에 선택 상태를 포함한다.
