@@ -109,10 +109,17 @@ impl OutputView
         let cam = item["profile"] == "rfad.exchange.cam/0.1";
         let drawing = matches!(item["format"].as_str(), Some("svg" | "pdf" | "dxf"))
             || matches!(result["format"].as_str(), Some("svg" | "pdf" | "dxf"));
+        let visit = self.visit.id();
+        let close = crate::workspace::named_control(format!("output-close-record-{visit}"), "검토 화면으로", 181)
+            .accessibility_id("output-close-record");
         let mut view = panel().child(section_title("보존 출력 상세"))
             .child(label("output-detail-state",format!("{title} · {}",state(&item["state"]))))
-            .child(self.close_focus.track(command(control("output-close-record", "검토 화면으로", 181), cx, |view, _, cx|
+            .child(self.close_focus.track(command(close, cx, move |view, _, cx|
             {
+                if view.visit.id() != visit || view.detail.is_null()
+                {
+                    return Ok(None);
+                }
                 view.detail = Value::Null;
                 view.details_open = false;
                 view.step.clear();
@@ -264,9 +271,12 @@ impl OutputView
             }
         }));
         let click = activate.clone();
+        let expand = activate.clone();
+        let action = if open { AccessibleAction::Collapse } else { AccessibleAction::Expand };
         let button = control("output-toggle-evidence", "개정과 해시", 182)
             .aria_expanded(open).track_focus(&self.evidence_focus.handle())
             .on_click(move |_, window, cx| click(&(), window, cx))
+            .on_a11y_action(action, move |_, window, cx| expand(&(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
         let mut evidence = div().id(format!("output-evidence-{visit}")).min_w_0().flex().flex_col().gap_2()
             .child(div().flex().child(button))

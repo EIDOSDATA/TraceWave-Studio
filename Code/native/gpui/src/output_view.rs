@@ -391,6 +391,15 @@ fn command(
     run: impl Fn(&mut OutputView, &mut Project, &mut App) -> Result<Option<FocusHandle>> + 'static,
 ) -> Stateful<Div>
 {
+    command_with_action(button, None, cx, run)
+}
+
+/// @brief 펼치기와 접기 같은 접근성 동작도 현재 단추의 검토와 초점 처리를 거친다.
+fn command_with_action(
+    button: Stateful<Div>, action: Option<AccessibleAction>, cx: &mut Context<Workspace>,
+    run: impl Fn(&mut OutputView, &mut Project, &mut App) -> Result<Option<FocusHandle>> + 'static,
+) -> Stateful<Div>
+{
     let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
     {
         let focus = workspace.edit_output(|view, project|
@@ -416,6 +425,15 @@ fn command(
         cx.notify();
     }));
     let click = activate.clone();
+    let button = if let Some(action) = action
+    {
+        let specific = activate.clone();
+        button.on_a11y_action(action, move |_, window, cx| specific(&(), window, cx))
+    }
+    else
+    {
+        button
+    };
     button.on_click(move |_, window, cx| click(&(), window, cx))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
 }

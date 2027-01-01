@@ -101,9 +101,14 @@ impl OutputView
         let state = &self.pcb.job;
         let open = token.is_some() && state.open_for == token;
         let title = if open { "파일 명세 닫기" } else { "파일 명세 보기" };
-        let toggle = command(control("pcb-job-toggle-specs", title, 202).aria_expanded(open),cx,move |view,_,_|
+        let visit = self.visit.id();
+        let button = crate::workspace::named_control(format!("pcb-job-toggle-specs-{visit}"), title, 202)
+            .accessibility_id("pcb-job-toggle-specs").aria_expanded(open);
+        let action = if open { AccessibleAction::Collapse } else { AccessibleAction::Expand };
+        let toggle = command_with_action(button, Some(action), cx, move |view, _, _|
         {
             if view.mode != Mode::Pcb || view.pcb.tab != Tab::Job || !view.detail.is_null()
+                || view.visit.id() != visit || (view.pcb.job.open_for == token) != open
                 || token.is_none() || view.preview["review_hash"].as_str() != token.as_deref()
             {
                 return Ok(None);
