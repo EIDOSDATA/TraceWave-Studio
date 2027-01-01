@@ -157,27 +157,43 @@ impl JobView
             if let Some(view) = workspace.jobs.as_mut()
             {
                 view.artifacts_open = (!expanded).then_some(id);
-                view.artifacts_focus.focus(window, cx);
+                view.artifacts_focus.focus_after_layout(&workspace.scroll, window, cx);
                 cx.notify();
             }
         });
-        div().w_full().min_w_0().flex().flex_col().gap_1()
-            .child(div().flex().flex_wrap().items_center().gap_2().child(count).child(self.artifacts_focus.track(button)))
+        let header = div().flex().flex_wrap().items_center().gap_2().child(count)
+            .child(button.track_focus(&self.artifacts_focus.handle()));
+        let mut rows = artifact_rows(files).map(|(index, description, digest)|
+        {
+            div().min_w_0().p_2().bg(rgb(0xf4f7fb))
+                .child(label(format!("job-artifact-{index}"), description))
+                .when_some(digest, |item, digest|
+                {
+                    item.child(label(format!("job-artifact-sha-{index}"), digest))
+                })
+        });
+        // 목록 전체의 높이와 관계없이 펼친 단추와 안내, 첫 파일의 경계만 함께 확인한다.
+        let first = div().w_full().min_w_0().flex().flex_col().gap_1().child(header)
             .when(expanded, |panel| panel
                 .child(label("job-artifact-policy", "등록 당시의 파일 정보와 해시입니다. 현재 파일은 재검수하지 않았습니다.".to_owned()))
-                .children(files.iter().enumerate().map(|(index, artifact)|
-                {
-                    let name = text(&artifact["uri"]);
-                    let role = text(&artifact["role"]);
-                    let bytes = artifact["bytes"].as_u64().map_or_else(|| "크기 미기록".to_owned(), |n| format!("{n}바이트"));
-                    div().min_w_0().p_2().bg(rgb(0xf4f7fb))
-                        .child(label(format!("job-artifact-{index}"), format!("{role} · {name} · {bytes}")))
-                        .when_some(artifact["sha256"].as_str(), |item, digest|
-                        {
-                            item.child(label(format!("job-artifact-sha-{index}"), format!("SHA-256 {digest}")))
-                        })
-                })))
+                .when_some(rows.next(), |list, row| list.child(row)));
+        div().w_full().min_w_0().flex().flex_col().gap_1()
+            .child(self.artifacts_focus.track_group(first, |parts| parts.first()))
+            .when(expanded, |panel| panel.children(rows))
     }
+}
+
+/// @brief 첫 항목과 이어지는 목록에 같은 원본 순번을 사용한다. 파일을 다시 열거나 해시를 대신 계산하지 않는다.
+pub(super) fn artifact_rows(files: &[Value]) -> impl Iterator<Item = (usize, String, Option<String>)> + '_
+{
+    files.iter().enumerate().map(|(index, artifact)|
+    {
+        let name = text(&artifact["uri"]);
+        let role = text(&artifact["role"]);
+        let bytes = artifact["bytes"].as_u64().map_or_else(|| "크기 미기록".to_owned(), |n| format!("{n}바이트"));
+        let digest = artifact["sha256"].as_str().map(|hash| format!("SHA-256 {hash}"));
+        (index, format!("{role} · {name} · {bytes}"), digest)
+    })
 }
 
 /// @brief 선택 당시의 입력을 현재 편집과 마지막 저장 개정 양쪽에 대조한다.

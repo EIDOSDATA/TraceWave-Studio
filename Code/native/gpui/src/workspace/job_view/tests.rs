@@ -139,3 +139,28 @@ fn cancelled_or_ambiguous_jobs_never_open_old_artifacts()
         assert_eq!(source(&row), None);
     }
 }
+
+/// @brief 첫 파일을 단추 옆에서 먼저 표시한 뒤에도 등록 순번과 해시가 누락되거나 중복되지 않는다.
+#[test]
+fn expanded_artifacts_keep_original_indices_and_missing_values()
+{
+    let mut files = (0..27).map(|i| json!({
+        "role":"log", "uri":format!("runs/{i}.txt"), "bytes":i, "sha256":format!("{i:064x}")
+    })).collect::<Vec<_>>();
+    files[26] = json!({"role":"raw", "uri":"runs/raw.bin"});
+    let mut rows = super::detail::artifact_rows(&files);
+    let (index, description, digest) = rows.next().unwrap();
+    assert_eq!(index, 0);
+    assert_eq!(description, "log · runs/0.txt · 0바이트");
+    assert_eq!(digest, Some(format!("SHA-256 {:064x}", 0)));
+    for i in 1..26
+    {
+        let (index, description, digest) = rows.next().unwrap();
+        assert_eq!(index, i);
+        assert_eq!(description, format!("log · runs/{i}.txt · {i}바이트"));
+        assert_eq!(digest, Some(format!("SHA-256 {i:064x}")));
+    }
+    assert_eq!(rows.next(), Some((26, "raw · runs/raw.bin · 크기 미기록".to_owned(), None)));
+    assert_eq!(rows.next(), None);
+    assert_eq!(super::detail::artifact_rows(&[]).next(), None);
+}
