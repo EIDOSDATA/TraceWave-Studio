@@ -3,6 +3,16 @@
 use super::{correction::{Correction, correction}, issue_text, location, source::input_text, target_key};
 use serde_json::json;
 
+/// @brief 첫 카드가 명시 형상이어도 G001의 마지막 초기식까지 서로 다른 정지점을 가진다.
+#[test]
+fn method_focus_covers_explicit_dimensions_and_the_longest_recipe_list()
+{
+    let explicit = json!({"template_id":"builtin.explicit_arc"});
+    let seed = json!({"seed_recipes":[{}, {}, {}, {}]});
+    assert_eq!(super::method_count(std::slice::from_ref(&explicit)), 2);
+    assert_eq!(super::method_count(&[explicit, seed, json!({"seed_recipes":[]})]), 5);
+}
+
 /// @brief 문헌 카드에는 명시 기하 카드의 목표 자동 계산 명령을 노출하지 않는다.
 #[test]
 fn target_length_is_limited_to_the_two_explicit_cards()

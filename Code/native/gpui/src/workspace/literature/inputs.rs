@@ -11,6 +11,12 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+/// @brief 한 번에 한 카드의 생성 방식만 표시한다. 명시 치수와 모든 초기식, 목표 계산 전환에 쓸 초점을 준비한다.
+pub(super) fn method_count(cards: &[Value]) -> usize
+{
+    cards.iter().map(|card| rows(&card["seed_recipes"]).len() + 1).max().unwrap_or(0).max(2)
+}
+
 /// @brief 목표 기반 치수 사용은 코어가 지원하는 명시 원호와 명시 평면 IFA에 한정한다.
 pub(super) fn target_key(card: &Value) -> Option<&'static str>
 {

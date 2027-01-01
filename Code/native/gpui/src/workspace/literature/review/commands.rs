@@ -120,6 +120,7 @@ impl Request
             Action::Compare =>
             {
                 view.review_frame.toggle();
+                view.review_controls.scroll.set_offset(Default::default());
                 cx.notify();
             }
             Action::Edit => workspace.edit_card(window, cx),

@@ -19,15 +19,17 @@ impl LiteratureView
                 .aria_selected(draft.recipe.is_none())
                 .when(draft.recipe.is_none(), |button| button.bg(rgb(0xdceaf8)))
                 .on_click(change(self.review_frame, cx, |draft| draft.recipe = None));
-            return panel.child(div().flex().flex_wrap().gap_1().child(explicit)
+            return panel.child(div().flex().flex_wrap().gap_1().child(self.method_choices[0].track(explicit))
                 .children(recipes.iter().enumerate().map(|(index, recipe)|
                 {
                     let selected = draft.recipe == Some(index);
                     let title = super::super::captions::note(string(&recipe["label"])).to_owned();
-                    named_control(format!("literature-recipe-{index}"), title, 91 + index as isize)
+                    let button = named_control(format!("literature-recipe-{index}"), title, 91 + index as isize)
+                        .min_w_0().max_w_full()
                         .aria_selected(selected)
                         .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(change(self.review_frame, cx, move |draft| draft.recipe = Some(index)))
+                        .on_click(change(self.review_frame, cx, move |draft| draft.recipe = Some(index)));
+                    self.method_choices[index + 1].track(button).max_w_full()
                 })));
         }
         let source = if card["reference_inputs"].is_object()
@@ -43,12 +45,12 @@ impl LiteratureView
         {
             let active = draft.target_size;
             panel = panel.child(div().flex().flex_wrap().gap_1()
-                .child(control("literature-direct-size", "치수 직접 입력", 90)
+                .child(self.method_choices[0].track(control("literature-direct-size", "치수 직접 입력", 90)
                     .aria_selected(!active).when(!active, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = false)))
-                .child(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 91)
+                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = false))))
+                .child(self.method_choices[1].track(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 91)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = true))));
+                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = true))).max_w_full()));
         }
         panel
     }

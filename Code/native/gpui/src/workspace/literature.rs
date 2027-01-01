@@ -47,6 +47,7 @@ pub(super) struct LiteratureView
     card_list: cards::CardList,
     layer_choices: Vec<FocusTarget>,
     target_choices: Vec<FocusTarget>,
+    method_choices: Vec<FocusTarget>,
     detail_focus: FocusHandle,
     source_focus: FocusHandle,
     editing: bool,
@@ -154,6 +155,7 @@ impl LiteratureView
         };
         let layer_choices = choices(33, rows(&context["bindings"]).len().max(1));
         let target_choices = choices(50, rows(&context["targets"]).len() + 1);
+        let method_choices = choices(90, inputs::method_count(cards));
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
         let card_list = cards::CardList::new(cards.len(), search.read(cx).focus.clone(), window, cx);
@@ -166,7 +168,7 @@ impl LiteratureView
             cx.notify();
         });
         Ok(Self {
-            context, selected, drafts, card_list, layer_choices, target_choices, editing: false, details: false,
+            context, selected, drafts, card_list, layer_choices, target_choices, method_choices, editing: false, details: false,
             search, _search_changed: changed,
             detail_focus: cx.focus_handle().tab_index(47).tab_stop(true),
             source_focus: cx.focus_handle().tab_index(48).tab_stop(true),
@@ -328,6 +330,7 @@ impl Workspace
             };
             view.error = None;
             view.review_frame = review::Frame::candidate();
+            view.review_controls.scroll.set_offset(Default::default());
             view.preview = match self.project.preview_desktop_template(&input)
             {
                 Ok(response) =>

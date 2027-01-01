@@ -1,7 +1,7 @@
 //! @brief 적용 전 기판과 후보 검토에서 닫기를 취소하면 마지막 명령으로 돌아간다.
 
 use super::Workspace;
-use gpui::{Context, FocusHandle, Window};
+use gpui::{Context, FocusHandle, ScrollHandle, Window};
 
 pub(in crate::workspace::literature) struct Controls
 {
@@ -9,6 +9,7 @@ pub(in crate::workspace::literature) struct Controls
     pub(super) edit: FocusHandle,
     pub(super) close: FocusHandle,
     pub(super) apply: FocusHandle,
+    pub(in crate::workspace::literature) scroll: ScrollHandle,
     previous: Option<FocusHandle>,
 }
 
@@ -23,6 +24,7 @@ impl Controls
             edit: cx.focus_handle().tab_index(158).tab_stop(true),
             close: cx.focus_handle().tab_index(159).tab_stop(true),
             apply: cx.focus_handle().tab_index(161).tab_stop(true),
+            scroll: ScrollHandle::new(),
             previous: None,
         }
     }

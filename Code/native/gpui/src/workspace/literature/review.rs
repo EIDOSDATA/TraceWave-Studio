@@ -11,7 +11,7 @@ use commands::{Action, Request};
 use super::{LiteratureView, Workspace, control, label, rows, section_title, string, targets::linked_target};
 use crate::board_scene::comparison_with_additions;
 use crate::workspace::control_frame_base;
-use gpui::{Context, Div, Role, div, prelude::*, relative, rgb};
+use gpui::{Context, Div, KeyDownEvent, Pixels, Role, div, prelude::*, px, relative, rgb};
 use serde_json::{Value, json};
 
 /// @brief 선택한 목표의 고정 개정만 요청에 포함한다. 잘못된 선택은 무연결로 바꾸지 않는다.
@@ -65,6 +65,12 @@ fn diagnostics(review: &Value) -> String
         return "해석 입력 진단 0건 · 해석 미수행 · 수렴과 실측 미검증".into();
     }
     format!("해석 입력 확인 필요 {count}건 · {} · 해석 미수행 · 수렴과 실측 미검증", codes.join(", "))
+}
+
+/// @brief 배율에 따른 한 논리 픽셀 이내의 오차는 제외하고, 검토 근거가 아래로 이어질 때만 이동 방법을 표시한다.
+fn scroll_hint(maximum: Pixels) -> Option<&'static str>
+{
+    (maximum > px(1.)).then_some("Page Up · Page Down   Home · End")
 }
 
 /// @brief 적용 단추는 기본 틀 위에 배경과 키보드 초점·포인터 강조를 한 번만 지정한다.
@@ -123,26 +129,8 @@ impl LiteratureView
             let drawing = comparison_with_additions(
                 &self.before, &review["scene"], self.review_frame.before(), "literature-candidate-scene", generated,
             );
-            let toggle = if self.review_frame.before()
-            {
-                "후보 형상 보기"
-            }
-            else
-            {
-                "적용 전 보기"
-            };
-            right = right.child(div().id(format!("literature-comparison-{frame}")).flex().items_center().justify_between()
-                .child(section_title(if self.review_frame.before()
-                {
-                    "적용 전 기판"
-                }
-                else
-                {
-                    "후보를 배치한 기판"
-                }))
-                .child(request.bind(control("literature-compare", toggle, 150)
-                    .track_focus(&self.review_controls.compare), Action::Compare, cx)))
-                .child(drawing);
+            let heading = if self.review_frame.before() { "적용 전 기판" } else { "후보를 배치한 기판" };
+            right = right.child(section_title(heading)).child(drawing);
             let estimate = &review["initial_estimate"];
             if let Some(length) = estimate["length"]["value_si"].as_f64()
             {
@@ -165,35 +153,50 @@ impl LiteratureView
                         .p_2().bg(rgb(0xe7f1ff)).text_color(rgb(0x20344c)))
                 });
         }
-        let status = if self.review_frame.before()
+        let (status, background, foreground) = match (allowed, self.review_frame.before())
         {
-            "적용 전 기판입니다. ‘후보 형상 보기’로 돌아가 새 도체를 확인한 뒤 적용하세요."
-        }
-        else if allowed
-        {
-            "검토한 입력과 후보가 일치합니다. 적용하면 새 도체를 한 번에 만듭니다."
-        }
-        else
-        {
-            "입력을 수정한 뒤 다시 검토하세요. 현재 후보는 적용할 수 없습니다."
+            (true, false) => ("입력과 후보가 일치합니다. 적용 전입니다.", 0xe7f1ff, 0x104c95),
+            (true, true) => ("적용 전 기판입니다. 후보 형상 보기로 돌아가세요.", 0xfff6e8, 0x85400d),
+            (false, _) => ("적용 불가 · 입력을 수정한 뒤 다시 검토하세요.", 0xfff6e8, 0x85400d),
         };
+        let toggle = if self.review_frame.before() { "후보 형상 보기" } else { "적용 전 보기" };
+        let scroll = self.review_controls.scroll.clone();
+        let hint = scroll_hint(scroll.max_offset().y);
         let detail = div().flex().flex_col().gap_3()
             .child(div().flex().gap_3().child(left).child(right))
             .child(self.evidence(review, allowed));
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(section_title(format!("후보 검토 · {}", super::captions::title(card))))
-            .child(label("literature-review-status", status.to_owned()).role(Role::Status).aria_label(status)
-                .px_2().py_1().when(self.review_frame.before() || !allowed, |row|
+            .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, _, cx|
+            {
+                if !event.keystroke.modifiers.modified()
+                    && let Some(view) = &workspace.literature
+                    && view.review_frame == request.frame
+                    && crate::list_navigation::scroll_detail(&view.review_controls.scroll, &event.keystroke.key)
                 {
-                    row.bg(rgb(0xfff6e8)).text_color(rgb(0x85400d))
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            // @brief 검토 근거까지 내려가도 비교 단추와 키보드 초점은 제목 옆에 남긴다.
+            .child(div().id(format!("literature-comparison-{frame}")).flex().items_center().gap_2()
+                .child(section_title(format!("후보 검토 · {}", super::captions::title(card))).flex_1().min_w_0())
+                .when(allowed, |bar| bar.child(request.bind(control("literature-compare", toggle, 150)
+                    .flex_none().track_focus(&self.review_controls.compare), Action::Compare, cx))))
+            .child(div().flex().flex_wrap().items_center().gap_x_2().px_2().py_1().bg(rgb(background))
+                .child(label("literature-review-status", status.to_owned()).role(Role::Status).aria_label(status)
+                    .min_w_0().flex_grow(1.).text_color(rgb(foreground)))
+                .when_some(hint, |row, text| row.child(label("literature-review-navigation", text.to_owned())
+                    .text_xs().text_color(rgb(foreground)))))
+            .child(div().on_children_prepainted(move |_, window, _|
+                {
+                    if hint != scroll_hint(scroll.max_offset().y)
+                    {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
                 })
-                .when(!self.review_frame.before() && allowed, |row|
-                {
-                    row.bg(rgb(0xe7f1ff)).text_color(rgb(0x104c95))
-                }))
-            .child(div().id("literature-review-scroll").accessibility_id("literature-review-scroll")
+                .id("literature-review-scroll").accessibility_id("literature-review-scroll")
                 .role(Role::Group).aria_label("목표와 검토한 입력 및 기판 도형")
-                .overflow_y_scroll().min_h_0().flex_1().child(detail))
+                .overflow_y_scroll().track_scroll(&self.review_controls.scroll).min_h_0().flex_1().child(detail))
             .when_some(self.error.as_ref(), |p, message| p.child(div().id("literature-apply-error")
                 .role(Role::Alert).aria_label(message.clone()).child(message.clone())))
             .child(div().id(format!("literature-review-actions-{frame}")).flex().flex_wrap().gap_2().items_center()
@@ -219,6 +222,19 @@ impl LiteratureView
 mod tests
 {
     use super::*;
+
+    /// @brief 창을 키우면 키 안내를 거두고 실제로 넘치는 검토에서는 양 끝과 쪽 이동을 함께 알려 준다.
+    #[test]
+    fn review_navigation_tracks_visible_overflow()
+    {
+        assert_eq!(scroll_hint(px(0.)), None);
+        assert_eq!(scroll_hint(px(1.)), None);
+        let hint = scroll_hint(px(2.)).unwrap();
+        for key in ["Page Up", "Page Down", "Home", "End"]
+        {
+            assert!(hint.contains(key));
+        }
+    }
 
     /// @brief GPUI는 강조 방식을 중복 등록하면 처음 적용 단추를 만들 때 중단한다.
     #[test]
