@@ -12,7 +12,7 @@ impl ResultView
         let context = match self.tab
         {
             Tab::Polarization => format!("polarization-{}", self.radiation.visit_id()),
-            Tab::Power => "power".to_owned(),
+            Tab::Power => format!("power-{}", self.power.observation_id),
             _ => "pattern".to_owned(),
         };
         workbench::command_group(&self.detail, &format!("frequency-{context}-{}", self.frequency))

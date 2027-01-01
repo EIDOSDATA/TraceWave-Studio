@@ -6,6 +6,7 @@ use crate::workspace::control;
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::Project;
+use uuid::Uuid;
 
 /// @brief 조회 실패 뒤에는 기존 전력 수치 대신 요청한 주파수와 원본 참조만 남긴다.
 #[derive(Clone, PartialEq)]
@@ -20,6 +21,21 @@ pub(super) struct Failure
 {
     target: Option<Target>,
     message: String,
+    request: Uuid,
+}
+
+impl Failure
+{
+    /// @brief 같은 관측을 다시 읽지 못한 경우에도 재시도 명령을 새로 발급한다.
+    pub(super) fn new(target: Option<Target>, message: String) -> Self
+    {
+        Self { target, message, request: Uuid::new_v4() }
+    }
+
+    pub(super) fn request(&self) -> Uuid
+    {
+        self.request
+    }
 }
 
 /// @brief 표시 자릿수가 같더라도 실제 주파수나 방사 원본이 다르면 같은 관측이 아니다.
@@ -68,7 +84,7 @@ impl ResultView
                 Err(message) =>
                 {
                     self.metrics = Value::Null;
-                    self.power.failure = Some(Failure { target: None, message: message.to_owned() });
+                    self.power.failure = Some(Failure::new(None, message.to_owned()));
                     return;
                 }
             }
@@ -92,7 +108,7 @@ impl ResultView
             }
             Err(error) => error.to_string(),
         };
-        self.power.failure = Some(Failure { target: expected, message });
+        self.power.failure = Some(Failure::new(expected, message));
     }
 }
 
@@ -102,6 +118,7 @@ impl PowerView
     pub(in crate::result_view) fn reset(&mut self)
     {
         self.failure = None;
+        self.observation_id = Uuid::new_v4();
     }
 
     /// @brief 사라진 주파수 단추에서 같은 관측의 복구 명령으로 초점을 넘긴다.
@@ -112,9 +129,10 @@ impl PowerView
             |target| format!("{}번 · {:.9} GHz", index + 1, target.hz / 1e9));
         let text = format!("전력 관측을 읽지 못했습니다. 요청한 관측은 {requested}입니다. 원본을 확인한 뒤 다시 읽으십시오. {}", failure.message);
         let origin = json!({"source":view.detail["source"],"pin":view.detail["pin"]});
+        let request = failure.request();
         let retry = workbench::command(control("result-power-retry", "같은 관측 다시 읽기", 32), cx, move |view, project|
         {
-            if view.tab != Tab::Power || view.frequency != index || view.power.failure.is_none()
+            if view.tab != Tab::Power || view.frequency != index || view.power.failure.as_ref().map(Failure::request) != Some(request)
                 || !workbench::same_result(&origin, &view.detail)
             {
                 return None;
@@ -122,9 +140,10 @@ impl PowerView
             view.load_power(project, index);
             view.power.focus_handle(view)
         });
-        div().flex().flex_col().gap_2().items_start()
+        let panel = div().flex().flex_col().gap_2().items_start()
             .child(div().id("result-power-error").accessibility_id("result-power-error").role(Role::Alert)
                 .aria_label(text.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(text))
-            .child(self.entry.track(retry))
+            .child(div().id(format!("power-retry-{request}")).child(retry.track_focus(&self.entry.handle())));
+        self.entry.track_trailing_preview(panel)
     }
 }

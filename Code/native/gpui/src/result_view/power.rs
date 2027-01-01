@@ -5,11 +5,11 @@ mod selection;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, FontWeight, Pixels, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rems, rgb};
 use serde_json::Value;
 
 use super::network::impedance;
-use super::{ResultView, array, source_conditions, status, table_with_spans, warnings, workbench};
+use super::{ResultView, array, source_conditions, status, table_with_cells, warnings, workbench};
 use crate::workspace::{FocusTarget, Workspace, section_title};
 use rows::{component_rows, efficiency_rows};
 
@@ -20,6 +20,8 @@ const COLUMN_SPANS: &[u16] = &[11, 11, 10, 7];
 pub(super) struct PowerView
 {
     failure: Option<selection::Failure>,
+    pub(super) observation_id: uuid::Uuid,
+    viewport: ScrollHandle,
     entry: FocusTarget,
     table_focus: FocusTarget,
     efficiency_focus: FocusTarget,
@@ -28,11 +30,13 @@ pub(super) struct PowerView
 impl PowerView
 {
     /// @brief 작업대의 실제 스크롤 영역에 맞춰 초점을 이동한다.
-    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
             failure: None,
+            observation_id: uuid::Uuid::new_v4(),
+            viewport: scroll.clone(),
             entry: FocusTarget::new(32, window, cx),
             table_focus: FocusTarget::new(35, window, cx),
             efficiency_focus: FocusTarget::new(36, window, cx),
@@ -128,24 +132,46 @@ impl PowerView
     /// @brief 전력 성분별 원자료와 계산 근거를 따로 읽고 미기록 손실과 잔차를 구분한다.
     fn components_table(&self, metrics: &Value, sample: &Value, hz: f64) -> Div
     {
+        let compact = compact_table(self.viewport.bounds().size.height);
         self.table_focus.track(div().id("result-power-focus").accessibility_id("result-power-focus").role(Role::Group)
             .aria_label("관측 주파수의 전력 성분").border_1().border_color(rgb(0xffffff))
             .focus(|style| style.border_color(rgb(0x1464ce)))
-            .min_w_0().flex().flex_col().gap_1().child(section_title("전력 성분").text_sm().font_weight(FontWeight::SEMIBOLD))
-            .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 근거", "상태"],
-                COLUMN_SPANS, component_rows(metrics, sample, hz))))
+            .min_w_0().flex().flex_col().gap_1().when(compact, |panel| panel.gap_0())
+            .child(section_title("전력 성분").text_sm().font_weight(FontWeight::SEMIBOLD)
+                .when(compact, |title| title.line_height(rems(17. / 16.))))
+            .child(power_table("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 근거", "상태"],
+                component_rows(metrics, sample, hz), compact)))
     }
 
     /// @brief 효율은 선택 표본의 원래 분모와 백분율 표현 상태를 함께 표시한다.
     fn efficiency_table(&self, metrics: &Value, sample: &Value, hz: f64) -> Div
     {
+        let compact = compact_table(self.viewport.bounds().size.height);
         self.efficiency_focus.track(div().id("result-efficiency-focus").accessibility_id("result-efficiency-focus").role(Role::Group)
             .aria_label("관측 주파수의 효율과 지향성").border_1().border_color(rgb(0xffffff))
             .focus(|style| style.border_color(rgb(0x1464ce)))
-            .min_w_0().flex().flex_col().gap_1().child(section_title("효율과 방사 지표").text_sm().font_weight(FontWeight::SEMIBOLD))
-            .child(table_with_spans("result-efficiency-table", "효율과 방사 지표 표", &["성분", "기록 값", "분모", "상태"],
-                COLUMN_SPANS, efficiency_rows(metrics, sample, hz))))
+            .min_w_0().flex().flex_col().gap_1().when(compact, |panel| panel.gap_0())
+            .child(section_title("효율과 방사 지표").text_sm().font_weight(FontWeight::SEMIBOLD)
+                .when(compact, |title| title.line_height(rems(17. / 16.))))
+            .child(power_table("result-efficiency-table", "효율과 방사 지표 표", &["성분", "기록 값", "분모", "상태"],
+                efficiency_rows(metrics, sample, hz), compact)))
     }
+}
+
+/// @brief 표 전체가 본문보다 높아지는 작은 창에서만 행 간격을 줄인다.
+fn compact_table(height: Pixels) -> bool
+{
+    height < px(380.)
+}
+
+/// @brief 글자 크기와 열 비율, 단위 및 접근성 이름을 유지하며 각 칸의 위아래 여백을 좁힌다.
+fn power_table(
+    id: &'static str, title: &'static str, headers: &[&'static str], rows: Vec<(String, Vec<String>)>, compact: bool,
+) -> Stateful<Div>
+{
+    table_with_cells(id, title, headers, COLUMN_SPANS, rows,
+        |_, row| row, |_, _, cell| cell.when(compact, |cell| cell.my(rems(-3. / 16.))))
+        .when(compact, |table| table.line_height(rems(17. / 16.)))
 }
 
 /// @brief 표본이 없는 결과와 다른 원본의 응답 또는 유효하지 않은 선택을 구별한다.

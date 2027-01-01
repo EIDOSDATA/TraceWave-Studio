@@ -165,3 +165,31 @@ fn unavailable_power_is_not_a_successful_retry()
     assert!(validate(&detail, &metrics, 0, Some(&expected)).is_err());
     assert!(validate(&detail, &metrics, 0, None).is_ok());
 }
+
+/// @brief 같은 원문과 같은 관측의 재실패에도 이전 복구 단추가 다시 유효해지지 않는다.
+#[test]
+fn repeated_power_failure_issues_a_new_retry()
+{
+    use super::selection::{Failure, target};
+    let (detail, metrics) = observations();
+    let requested = target(&detail, &metrics, 1).unwrap();
+    assert!(requested.is_some());
+    let previous = Failure::new(requested.clone(), "원문을 확인하십시오.".to_owned());
+    let repeated = Failure::new(requested, "원문을 확인하십시오.".to_owned());
+    assert_ne!(previous.request(), repeated.request());
+}
+
+/// @brief 본창의 실제 작업 영역 높이를 기준으로 간격을 바꾸고 넓은 본문에서는 원래 간격으로 돌아간다.
+#[test]
+fn short_power_viewport_compacts_both_tables()
+{
+    use gpui::px;
+    for height in [389. / 1.5, 495. / 1.5, 379.]
+    {
+        assert!(super::compact_table(px(height)));
+    }
+    for height in [380., 1183. / 1.5]
+    {
+        assert!(!super::compact_table(px(height)));
+    }
+}
