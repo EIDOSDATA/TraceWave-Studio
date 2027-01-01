@@ -242,6 +242,12 @@ impl Drawing
         self.names.get(&id).map(String::as_str)
     }
 
+    /// @brief 층을 숨겨도 구속과 후보에서 원래 프로젝트의 도형 순번을 유지한다.
+    pub(crate) fn entity_number(&self, id: Uuid) -> Option<usize>
+    {
+        self.entities.iter().position(|other| *other == id).map(|index| index + 1)
+    }
+
     pub(crate) fn has_entity(&self, id: Uuid) -> bool
     {
         self.entities.contains(&id)

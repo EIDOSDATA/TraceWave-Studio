@@ -56,7 +56,7 @@ pub(crate) fn coordinate_text(value: f64) -> String
 pub(crate) fn drawing_length(value: f64, minimum_places: usize) -> String
 {
     let tolerance = 2. * f64::EPSILON * value.abs();
-    for places in minimum_places..=12
+    for places in minimum_places..=18
     {
         let shown = format!("{value:.places$}");
         if shown.parse::<f64>().is_ok_and(|parsed| (parsed - value).abs() <= tolerance)

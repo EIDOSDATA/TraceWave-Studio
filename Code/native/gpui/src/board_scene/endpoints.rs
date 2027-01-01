@@ -187,10 +187,17 @@ pub(crate) struct EndpointPreview
     pub(crate) target: Coordinate,
     curve: Curve,
     pub(crate) cursor: PickedPoint,
+    changed: bool,
 }
 
 impl EndpointPreview
 {
+    /// @brief 원래 위치도 스냅 순서에 남기되 놓았을 때 실제로 움직이는 끝점만 저장한다.
+    pub(crate) fn changes_geometry(self) -> bool
+    {
+        self.changed
+    }
+
     /// @brief 원호 반지름을 유지하도록 투영한 실제 끝점과 스냅 종류를 알린다.
     pub(crate) fn description(self, unit: tracewave_core::LengthDisplayUnit) -> String
     {
@@ -228,12 +235,31 @@ impl Drawing
             return None;
         }
         let targets = SnapTargets { snapping, constraints: false };
-        let mut cursor = self.pick_point(projection, position, targets, path.layer, Some(id),
-            |point| path.curve.contains_candidate(point));
+        let mut blocked = false;
+        let mut cursor = self.pick_point(projection, position, targets, path.layer, Some(id), |point|
+        {
+            if !path.curve.contains_candidate(point)
+            {
+                return false;
+            }
+            // @brief 길이나 회전량을 0으로 만드는 상대 끝점은 순서를 매기기 전에 제외한다.
+            if path.curve.moved(end, point).is_none()
+            {
+                blocked = true;
+                return false;
+            }
+            true
+        });
+        // @brief 유효한 도형 후보가 없을 때 무효한 스냅을 주변 격자나 자유 위치로 바꿔 저장하지 않는다.
+        if blocked && matches!(cursor.anchor, None | Some(Anchor::Grid))
+        {
+            return None;
+        }
         let curve = path.curve.moved(end, cursor.position)?;
         let target = curve.endpoints()[end.index()];
         cursor.position = target;
-        (distance(path.curve.endpoints()[end.index()], target) > 1e-9).then_some(EndpointPreview { target, curve, cursor })
+        let changed = distance(path.curve.endpoints()[end.index()], target) > 1e-9;
+        Some(EndpointPreview { target, curve, cursor, changed })
     }
 
     /// @brief 원호 끝을 지나는 접선 근처에서만 포인터를 그 접선에 투영한다.

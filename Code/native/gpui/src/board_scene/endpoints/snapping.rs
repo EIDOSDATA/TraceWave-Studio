@@ -63,11 +63,18 @@ impl PickedPoint
         Self { position, anchor: None, cycle: None }
     }
 
+    /// @brief 좁은 도면의 축별 안내와 전체 문장에서 같은 정밀도와 단위를 사용한다.
+    pub(crate) fn axis_labels(self, unit: tracewave_core::LengthDisplayUnit) -> [String; 2]
+    {
+        let [x, y] = self.position.map(|value| crate::core_display::drawing_length(unit.from_mm(value), 6));
+        let (symbol, _) = crate::core_display::unit_caption(unit);
+        [format!("X {x} {symbol}"), format!("Y {y} {symbol}")]
+    }
+
     /// @brief 화면에 표시하는 값만 현재 길이 단위로 변환한다.
     pub(crate) fn description(self, unit: tracewave_core::LengthDisplayUnit) -> String
     {
-        let [x, y] = self.position.map(|value| unit.from_mm(value));
-        let (symbol, _) = crate::core_display::unit_caption(unit);
+        let [x, y] = self.axis_labels(unit);
         let anchor = match self.anchor
         {
             Some(Anchor::Endpoint { .. }) => "같은 층 끝점 스냅",
@@ -77,7 +84,7 @@ impl PickedPoint
             Some(Anchor::Grid) => "격자 스냅",
             None => "자유 위치",
         };
-        format!("{anchor} · X {x:.6} {symbol} · Y {y:.6} {symbol}")
+        format!("{anchor} · {x} · {y}")
     }
 }
 
@@ -103,13 +110,13 @@ impl Drawing
     /// @brief 허용 반경 안에서 가까운 도형을 찾는다. 같은 거리에서는 끝점과 중점, 중심, 교차점 순으로 고른다.
     pub(crate) fn pick_point(
         &self, projection: &Projection, input: impl Into<SnapPointer>, targets: SnapTargets,
-        layer: Option<Uuid>, excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
+        layer: Option<Uuid>, excluded: Option<Uuid>, mut permitted: impl FnMut(Coordinate) -> bool,
     ) -> PickedPoint
     {
         let input = input.into();
         let position = input.position;
         let pointer = projection.model(position);
-        let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
+        let mut nearby = |candidate| pointer_distance(projection.apply(candidate), position) <= HIT_DIP && permitted(candidate);
         if let Some(layer) = layer.filter(|_| targets.snapping || targets.constraints)
         {
             let paths = self.paths.iter().filter(|(id, path)| Some(**id) != excluded && path.layer == Some(layer));

@@ -46,6 +46,13 @@ impl PickedPoint
         Some(SnapPointer { position: self.cycle?.pointer, previous: Some(self), advance: true })
     }
 
+    /// @brief 도면의 남은 폭에 따라 후보 순서를 분수로도 표시한다.
+    pub(crate) fn compact_hint(self) -> Option<String>
+    {
+        let cycle = self.cycle?;
+        Some(format!("후보 {}/{} · Space 전환", cycle.number, cycle.count))
+    }
+
     /// @brief 시각 표식과 접근성 이름에서 같은 순서와 단축키를 읽는다.
     pub(crate) fn cycle_hint(self) -> Option<String>
     {

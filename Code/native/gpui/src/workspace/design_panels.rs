@@ -151,13 +151,12 @@ impl Workspace
             return navigation;
         }
         let entities = self.drawing.visible_entities(&self.visibility);
-        let (start, rows, previous, next) = entity_page(entities, self.selected);
+        let (_, rows, previous, next) = entity_page(entities, self.selected);
         if self.object_name.is_some()
         {
-            return navigation.child(panel_heading("도형")).children(rows.into_iter().enumerate().map(|(index, id)|
+            return navigation.child(panel_heading("도형")).children(rows.into_iter().map(|id|
             {
-                let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
-                label(format!("design-read-only-{id}"), format!("{:02}   {name}", start + index + 1))
+                label(format!("design-read-only-{id}"), self.entity_row_label(id))
                     .text_size(px(13.)).px_2().py(px(2.)).when(self.selected == Some(id), |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)))
             }));
         }
@@ -167,7 +166,7 @@ impl Workspace
             .when(rows.is_empty(), |panel| panel.child(label("design-entities-empty", "표시할 도형 없음".to_owned())))
             .when(!rows.is_empty() && self.project.head() == self.project.saved_revision(),
                 |panel| panel.child(label("design-rename-shortcut", format!("{shortcut}  이름 바꾸기")).px_2().text_xs()))
-            .child(self.entity_rows(start, rows, cx))
+            .child(self.entity_rows(rows, cx))
             .child(div().flex().flex_wrap().gap_1()
                 .when_some(previous, |row, id| row.child(self.entity_button(
                     "design-previous-page".into(), "이전 쪽 첫 도형".into(), id, cx)))

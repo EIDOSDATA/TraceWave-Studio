@@ -75,6 +75,12 @@ impl BoardEdit
     {
         self.drag.take()
     }
+
+    /// @brief 원래 위치를 고른 경우에는 저장 명령이나 영수증을 만들지 않는다.
+    fn endpoint_request(drag: &Drag, preview: EndpointPreview) -> Option<serde_json::Value>
+    {
+        preview.changes_geometry().then(|| json!({ "id": drag.id, "endpoint": drag.end.key(), "point": preview.target }))
+    }
 }
 
 impl Workspace
@@ -209,7 +215,10 @@ impl Workspace
         {
             return;
         };
-        let values = json!({ "id": drag.id, "endpoint": drag.end.key(), "point": preview.target });
+        let Some(values) = BoardEdit::endpoint_request(&drag, preview) else
+        {
+            return;
+        };
         self.error = self.project.apply_canvas_edit(drag.revision, Uuid::new_v4(), "move_endpoint", &values)
             .and_then(|_| self.finish_edit()).err().map(|error| error.to_string());
     }

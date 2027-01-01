@@ -162,3 +162,24 @@ fn crossing_honors_layer_radius_and_moving_path()
         assert!(absent(drawing.pick_point(&projection, pointer, SNAP, layer, None, |_| true)));
     }
 }
+
+/// @brief 고정 소수 여섯 자리보다 정밀한 양쪽 좌표는 m과 mm 안내 모두에서 다시 읽을 수 있어야 한다.
+#[test]
+fn feedback_round_trips_submicrometer_snap_coordinates()
+{
+    let point = super::PickedPoint::free([18.25012512345, 7.25037512345]);
+    let meter = point.axis_labels(LengthDisplayUnit::Meter);
+    assert_eq!(meter, ["X 0.01825012512345 m", "Y 0.00725037512345 m"]);
+    for unit in LengthDisplayUnit::CHOICES
+    {
+        let labels = point.axis_labels(unit);
+        let description = point.description(unit);
+        for (axis, coordinate) in labels.iter().zip(point.position)
+        {
+            assert!(description.contains(axis));
+            let shown: f64 = axis.split_whitespace().nth(1).unwrap().parse().unwrap();
+            let expected = unit.from_mm(coordinate);
+            assert!((shown - expected).abs() <= 2. * f64::EPSILON * expected.abs());
+        }
+    }
+}

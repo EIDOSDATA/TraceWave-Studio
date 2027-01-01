@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Context, Draft, DraftPoint, Drawing, LayerVisibility, LengthDisplayUnit, Relation, Tool, Uuid, Workspace};
+use super::{Context, Draft, DraftPoint, Drawing, LengthDisplayUnit, Relation, Tool, Uuid, Workspace};
 use crate::core_display::unit_caption;
 use crate::workspace::input_review::{Comparison, DesignDraft, Editor, Owner, changed};
 
@@ -68,14 +68,14 @@ impl DrawingInput<'_>
 impl Relation
 {
     /// @brief 같은 이름의 도체라도 프로젝트 순서와 참조 끝점으로 구속 위치를 구분한다.
-    fn review_label(self, drawing: &Drawing) -> String
+    pub(super) fn review_label(self, drawing: &Drawing) -> String
     {
         let target = |id: Uuid|
         {
-            drawing.visible_entities(&LayerVisibility::default()).position(|other| other == id)
-                .map_or_else(|| id.to_string(), |index|
+            drawing.entity_number(id)
+                .map_or_else(|| id.to_string(), |number|
                 {
-                    format!("{} · {}", index + 1, drawing.name(id).unwrap_or("도형"))
+                    format!("{number} · {}", drawing.name(id).unwrap_or("도형"))
                 })
         };
         let label = self.label();

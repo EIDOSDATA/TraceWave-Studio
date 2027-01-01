@@ -26,13 +26,19 @@ impl Drag
         Self { id, end, revision, bounds, origin, position: origin, preview: None, cycled: false }
     }
 
+    /// @brief 단순 누름과 달리 같은 포인터에서 Space로 후보를 고른 경우에는 최소 이동을 요구하지 않는다.
+    pub(super) fn intentional_at(&self, position: Point<Pixels>) -> bool
+    {
+        let delta = position - self.origin;
+        (self.cycled && self.position == position) || f64::from(delta.x).hypot(f64::from(delta.y)) >= 2.0
+    }
+
     /// @brief 단순 클릭, 도면 이동이나 창 크기 변경 후의 놓기와 비활성 창의 늦은 입력을 거절한다.
     pub(super) fn can_finish(
         &self, active: bool, bounds: Option<Bounds<Pixels>>, position: Point<Pixels>, head: Uuid,
     ) -> bool
     {
-        let delta = position - self.origin;
         active && head == self.revision && bounds == Some(self.bounds) && self.bounds.contains(&position)
-            && f64::from(delta.x).hypot(f64::from(delta.y)) >= 2.0
+            && self.intentional_at(position)
     }
 }

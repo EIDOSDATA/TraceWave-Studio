@@ -376,26 +376,27 @@ impl Draft
                 .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, (point, step))| {
                     let [x, y] = point.position.map(|value| self.unit.from_mm(value));
                     let (symbol, _) = crate::core_display::unit_caption(self.unit);
-                    let [x, y] = [x, y].map(crate::core_display::coordinate_text);
+                    let [x, y] = [x, y].map(|value| crate::core_display::drawing_length(value, 6));
                     let mut text = format!("{step} · X {x} {symbol} · Y {y} {symbol}");
-                    if let Some(relation) = point.relation
+                    let relation = point.relation.map(|relation| relation.review_label(drawing));
+                    if let Some(label) = &relation
                     {
                         text.push_str(" · ");
-                        text.push_str(relation.label());
+                        text.push_str(label);
                     }
                     let id = format!("draw-point-{index}");
                     div().id(id.clone()).accessibility_id(id).role(gpui::Role::Label).aria_value(text)
                         .text_sm().text_color(rgb(0x425970)).flex().flex_col()
-                        .child(match point.relation
+                        .child(match relation
                         {
-                            Some(relation) => format!("{step} · {}", relation.label()),
+                            Some(label) => format!("{step} · {label}"),
                             None => (*step).to_owned(),
                         })
                         .child(format!("X  {x} {symbol}"))
                         .child(format!("Y  {y} {symbol}"))
                 }))
                 .when_some(self.cursor.and_then(|candidate| candidate.relation), |panel, relation|
-                    panel.child(label("draw-relation-candidate", format!("{} 후보", relation.label()))))
+                    panel.child(label("draw-relation-candidate", format!("구속 후보 · {}", relation.review_label(drawing)))))
                 .when_some(self.next(), |panel, step| panel
                     .child(label("draw-next-point", format!("{step} 지정")))
                     .child(div().id("draw-coordinates-anchor").anchor_scroll(Some(self.coordinates_anchor.clone()))

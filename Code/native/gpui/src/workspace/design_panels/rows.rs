@@ -35,14 +35,20 @@ impl Workspace
         rows.get(slot).copied()
     }
 
+    /// @brief 숨긴 층은 목록에서 빼고 도형 번호는 스냅과 구속 안내에 쓰는 번호로 유지한다.
+    pub(super) fn entity_row_label(&self, id: Uuid) -> String
+    {
+        let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
+        self.drawing.entity_number(id).map_or_else(|| name.to_owned(), |number| format!("{number:02}   {name}"))
+    }
+
     /// @brief 메뉴를 열어도 도면에서 이미 선택한 도체와 검사 위치를 변경하지 않는다.
-    pub(super) fn entity_rows(&self, start: usize, rows: Vec<Uuid>, cx: &mut Context<Self>) -> Div
+    pub(super) fn entity_rows(&self, rows: Vec<Uuid>, cx: &mut Context<Self>) -> Div
     {
         div().flex().flex_col().gap_1().min_w_0()
             .children(rows.into_iter().enumerate().map(|(index, id)|
             {
-                let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
-                let text = format!("{:02}   {name}", start + index + 1);
+                let text = self.entity_row_label(id);
                 let button = self.entity_button(format!("design-object-{id}"), text, id, cx);
                 if let Some(slots) = &self.entity_focus
                 {
