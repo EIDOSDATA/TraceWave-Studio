@@ -7,6 +7,18 @@ use std::rc::Rc;
 
 const RAMP_STEPS: usize = 24;
 
+/// @brief 범위 도구와 도크를 제외한 본문에서 축과 전체 번호를 읽을 수 있는 높이를 남긴다.
+pub(super) fn heatmap_height(viewport: gpui::Pixels) -> gpui::Pixels
+{
+    (viewport - px(76.)).clamp(px(86.), px(266.))
+}
+
+/// @brief 확대된 글자에서도 두 열과 간격이 들어갈 때만 수치를 옆에 유지한다.
+pub(super) fn compact_columns(size: gpui::Size<gpui::Pixels>) -> bool
+{
+    size.height < px(460.) && size.width >= px(660.)
+}
+
 /// @brief 단위 변환에서 생긴 끝자리 오차만 표시에서 줄인다. 근접 표본이 같아 보이면 원래 자릿수를 유지한다.
 pub(super) fn millimeters(axis: &[f64], index: usize) -> String
 {
@@ -90,30 +102,40 @@ impl FieldView
         let selected = image.selected_range(&u_axis, &v_axis);
         let original = image.original_number(self.marker);
         let caption = format!("{title} · {selected} · {frequency} · {extent} · 선택 {coordinate} · {original} · {value} · {magnitude} · {phase}");
+        let size = self.viewport.bounds().size;
+        let compact = compact_columns(size);
         let graph = div().flex_1().min_w(px(244.)).max_w_full().flex().flex_col().gap_1()
             .child(div().flex().flex_wrap().justify_between().items_center().gap_x_2()
-                .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
-                .child(status("field-original-number", original).text_color(rgb(0x1157b3))))
+                .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}"))
+                    .when(compact, |item| item.text_xs()))
+                .child(status("field-original-number", original).text_color(rgb(0x1157b3))
+                    .when(compact, |item| item.text_xs())))
             .child(self.heatmap(image.clone(), caption, cx))
             .child(status("field-extent", extent))
+            .when(compact, |column| column
+                .child(selection_label("field-roi-selected", selected.clone()))
+                .child(status("field-frequency", frequency.clone())))
             .child(self.marker_entry(cx));
         let sample = div().id("field-marker-area").accessibility_id("field-marker-area")
             .role(Role::Group).aria_label("기록한 필드 표본")
             .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_1().p_2()
             .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
-            .child(selection_label("field-roi-selected", selected))
-            .child(status("field-frequency", frequency))
-            .child(legend(image, unit))
-            .child(selection_label("field-marker-coordinates", coordinate))
-            .child(status("field-marker-value", value))
-            .child(status("field-marker-magnitude", magnitude))
-            .child(status("field-marker-phase", phase))
+            .when(compact, |pane| pane.w(px(354.)).gap_0().px_1().py_0().line_height(gpui::rems(1.)))
+            .when(!compact, |pane| pane
+                .child(selection_label("field-roi-selected", selected))
+                .child(status("field-frequency", frequency)))
+            .child(legend(image, unit, compact))
+            .child(selection_label("field-marker-coordinates", coordinate).when(compact, |item| item.text_xs()))
+            .child(status("field-marker-value", value).when(compact, |item| item.text_xs()))
+            .child(status("field-marker-magnitude", magnitude).when(compact, |item| item.text_xs()))
+            .child(status("field-marker-phase", phase).when(compact, |item| item.text_xs()))
             .when(image.samples.len() > 1, |sample| sample.child(self.marker_steps(image.samples.len(), cx)));
         panel.child(div().flex().flex_wrap().items_center().justify_between().gap_2()
                 .child(status("field-plane", title))
                 .when(count > 1, |row| row.child(self.plane_steps(count, cx))))
-            .child(div().id(format!("field-figure-area-{}", self.slice_request)).w_full().flex().flex_wrap().items_start().gap_3()
-                .child(graph).child(sample))
+            .child(self.chart_focus.track_input_section(
+                div().id(format!("field-figure-area-{}", self.slice_request)).w_full().flex().flex_wrap().items_start().gap_3()
+                    .child(graph).child(sample)))
             .child(self.plane_controls(image, cx).id(format!("field-plane-controls-{}", self.slice_request)))
     }
 
@@ -125,7 +147,7 @@ impl FieldView
         let outline = self.projection.outline();
         let marker = self.marker;
         let graph = div().id("field-heatmap").accessibility_id("field-heatmap")
-            .role(Role::Image).aria_label(caption).w_full().h(px(266.)).bg(rgb(0xf8fafc))
+            .role(Role::Image).aria_label(caption).w_full().h(heatmap_height(self.viewport.bounds().size.height)).bg(rgb(0xf8fafc))
             .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x1464ce)))
             .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
             {
@@ -184,12 +206,12 @@ impl FieldView
             {
                 image.paint(window, bounds, marker, outline.as_deref());
             }).size_full());
-        self.chart_focus.track(graph)
+        div().child(graph.track_focus(&self.chart_focus.handle()))
     }
 }
 
 /// @brief 축별 수치와 단위, 표본 번호를 함께 줄바꿈하고 접근성 이름은 한 문장으로 유지한다.
-fn selection_label(id: &'static str, text: String) -> impl IntoElement
+fn selection_label(id: &'static str, text: String) -> gpui::Stateful<Div>
 {
     div().id(id).accessibility_id(id).role(Role::Label).aria_label(text.clone()).aria_value(text.clone())
         .flex().flex_wrap().gap_x_2().text_sm().text_color(rgb(0x1157b3))
@@ -197,7 +219,7 @@ fn selection_label(id: &'static str, text: String) -> impl IntoElement
 }
 
 /// @brief 정규화한 색 눈금과 실제 단면의 최대 크기를 분리하고 결측 표본의 의미를 알린다.
-fn legend(image: &PlaneImage, unit: &str) -> Div
+fn legend(image: &PlaneImage, unit: &str, compact: bool) -> Div
 {
     let maximum = image.peak.map(|peak| peak.magnitude);
     let title = match maximum
@@ -206,7 +228,8 @@ fn legend(image: &PlaneImage, unit: &str) -> Div
         Some(peak) => format!("단면 크기 축 0 … {peak:.8e} {unit}"),
         None => "표시 영역에 유한한 크기 미기록".to_owned(),
     };
-    div().flex().flex_col().gap_1().child(status("field-scale", title))
+    div().flex().flex_col().gap_1().when(compact, |column| column.gap_0())
+        .child(status("field-scale", title).when(compact, |item| item.text_xs()))
         .when(maximum.is_some_and(|peak| peak > 0.), |column|
         {
             column.child(div().flex().items_center().gap_2()

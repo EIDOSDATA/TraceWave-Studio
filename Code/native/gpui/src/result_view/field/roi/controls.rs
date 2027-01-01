@@ -98,12 +98,19 @@ impl FieldView
         let [u, v] = &editor.axes;
         let [width, height] = editor.dimensions;
         let total = format!("{u} {width}개 · {v} {height}개");
+        let narrow = self.viewport.bounds().size.width < px(840.);
+        // 좁은 창에서 전체 개수를 축별로 나누면 세 자리 초안도 커서와 함께 읽을 수 있다.
         let info = div().flex_none().flex().flex_col().text_xs()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("표본 범위"))
-            .child(status("field-roi-total", total).text_xs());
+            .when(narrow, |info| info.child(
+                status("field-roi-total", format!("{u} {width}개\n{v} {height}개"))
+                    .aria_value(total.clone()).text_xs().line_height(gpui::rems(1.))))
+            .when(!narrow, |info| info
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("표본 범위"))
+                .child(status("field-roi-total", total).text_xs()));
         let request = self.slice_request;
         let keys = fields.clone();
         let entries = div().flex().flex_wrap().gap_2().items_center()
+            .when(narrow, |row| row.flex_1().min_w(px(353.)).gap(px(3.)))
             .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.modifiers.modified()
@@ -120,7 +127,10 @@ impl FieldView
                 cx.stop_propagation();
                 activate(workspace, request, action, &keys, window, cx);
             }))
-            .children(fields.iter().map(|input| div().flex_none().w(px(124.)).child(input.clone())));
+            .children(fields.iter().map(|input| div()
+                .when(narrow, |cell| cell.min_w(px(86.)).flex_1())
+                .when(!narrow, |cell| cell.w(px(124.)).flex_none())
+                .child(input.clone())));
         let mut buttons = div().flex_none().flex().items_center().gap_1();
         for (id, title, order, action) in [
             ("field-roi-apply", "영역 조회", 58, Action::Read),
@@ -140,6 +150,7 @@ impl FieldView
             };
             let button = crate::tool_icons::hint(control(id, title, order), title, guide, shortcut);
             buttons = buttons.child(button
+                .when(narrow, |button| button.text_sm().px(px(4.)))
                 .when(matches!(action, Action::Read), |button| button
                     .text_color(rgb(0x114f9a)).border_color(rgb(0x5281b8)).bg(rgb(0xe5eefc)))
                 .focus(|style| style.bg(rgb(0xd5e7ff)).border_color(rgb(0x20344c)))
@@ -148,13 +159,16 @@ impl FieldView
         }
         let row = div().id(format!("field-roi-{request}")).accessibility_id("field-roi").role(Role::Group)
             .aria_label("단면 표본 범위 · 첫 번호 1 · Enter 조회 · Esc 입력 취소")
-            .flex().flex_wrap().gap_x_3().gap_y_1().items_center().child(info).child(entries).child(buttons);
+            .flex().flex_wrap().gap_x_3().gap_y_1().items_center()
+            .when(narrow, |row| row.gap_x(px(3.)))
+            .child(info).child(entries).child(buttons);
         let bar = div().flex_none().w_full().flex().flex_col().text_sm().px_3().py_1()
             .border_b_1().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb)).child(row);
         Some(bar.when_some(editor.issue.as_ref(), |bar, message|
         {
             bar.child(div().id("field-roi-error").accessibility_id("field-roi-error").role(Role::Alert)
                 .aria_label(message.clone()).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).px_2().py_1()
+                .when(narrow, |warning| warning.py_0().text_xs().line_height(gpui::rems(1.)))
                 .child(message.clone()))
         }))
     }

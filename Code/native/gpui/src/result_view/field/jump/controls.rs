@@ -46,7 +46,8 @@ impl FieldView
             Some("Enter".to_owned()))
             .on_click(move |_, window, cx| click(&(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| handler(&(), window, cx));
-        let row = div().w_full().max_w(px(248.)).flex().items_center().gap_2()
+        // 표본 이동으로 입력이 다시 만들어지면 이전 입력의 실행과 초점도 함께 만료한다.
+        let row = div().id(("field-jump-controls", field.entity_id())).w_full().max_w(px(248.)).flex().items_center().gap_2()
             .child(entry).child(jump.apply.track(button));
         // @brief 잘못된 번호를 고칠 때도 같은 한 줄을 사용해 투영 안내를 밀어내지 않는다.
         let message = if let Some(issue) = &jump.issue

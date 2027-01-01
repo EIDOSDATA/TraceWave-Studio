@@ -282,3 +282,26 @@ fn coordinate_label_preserves_close_samples()
     let close = [4.5, 4.500000000000001];
     assert_ne!(millimeters(&close, 0), millimeters(&close, 1));
 }
+
+/// @brief 좁은 창에서 축과 전체 번호의 높이를 남기되 큰 창의 기존 열지도는 유지한다.
+#[test]
+fn heatmap_follows_the_unobstructed_viewport()
+{
+    use super::layout::heatmap_height;
+    use gpui::px;
+    assert_eq!(heatmap_height(px(720.)), px(266.));
+    assert_eq!(heatmap_height(px(244.)), px(168.));
+    assert_eq!(heatmap_height(px(116.)), px(86.));
+}
+
+/// @brief 작은 창에서 도크와 범위 도구를 뺀 영역에만 두 열 배치를 적용한다.
+#[test]
+fn short_field_viewport_requires_room_for_both_columns()
+{
+    use super::layout::compact_columns;
+    use gpui::{px, size};
+    assert!(compact_columns(size(px(692.), px(148.))));
+    assert!(compact_columns(size(px(692.), px(110.))));
+    assert!(!compact_columns(size(px(580.), px(148.))));
+    assert!(!compact_columns(size(px(1132.), px(690.))));
+}
