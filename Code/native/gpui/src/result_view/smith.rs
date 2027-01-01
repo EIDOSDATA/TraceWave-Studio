@@ -24,6 +24,8 @@ pub(super) struct SmithView
     admittance: bool,
     marker: usize,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    viewport: ScrollHandle,
+    retry: uuid::Uuid,
     chart_focus: FocusTarget,
     port_focus: FocusTarget,
     grid_focus: FocusTarget,
@@ -38,7 +40,7 @@ pub(super) struct SmithView
 impl SmithView
 {
     /// @brief 공통 작업면에서 실제로 초점을 받은 차트와 조작만 보이게 한다.
-    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
@@ -47,6 +49,8 @@ impl SmithView
             admittance: false,
             marker: 0,
             bounds: Rc::default(),
+            viewport: scroll.clone(),
+            retry: uuid::Uuid::new_v4(),
             chart_focus: FocusTarget::new(75, window, cx),
             port_focus: FocusTarget::new(76, window, cx),
             grid_focus: FocusTarget::new(77, window, cx),
@@ -105,14 +109,19 @@ impl SmithView
             {
                 self.marker = marker;
                 self.page = response;
-                self.error = None;
+                if self.error.take().is_some()
+                {
+                    self.chart_focus.reveal_after_layout(&self.viewport);
+                }
                 return;
             }
             Ok(_) => "선택한 원본과 포트 또는 표본이 다릅니다. 결과를 다시 선택하십시오.".to_owned(),
             Err(error) => error.to_string(),
         };
         self.page = Value::Null;
+        self.retry = uuid::Uuid::new_v4();
         self.error = Some((index, failure));
+        self.chart_focus.reveal_after_layout(&self.viewport);
     }
 
     /// @brief 선택된 대각 표본의 전체 순번과 페이지 위치를 함께 확인한다.
@@ -140,6 +149,12 @@ impl SmithView
         self.read(project, detail, index);
         true
     }
+}
+
+/// @brief 다른 표본이나 재시도 뒤의 새 오류에 앞선 요청을 적용하지 않는다.
+fn current_retry(previous: uuid::Uuid, active: uuid::Uuid, expected: usize, error: Option<&(usize, String)>) -> bool
+{
+    previous == active && error.is_some_and(|(index, _)| *index == expected)
 }
 
 /// @brief 표시할 표본이 같은 출처의 요청한 포트와 정규화 격자에 속하는지 확인한다.

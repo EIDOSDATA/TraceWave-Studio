@@ -1,12 +1,14 @@
 //! @brief 선택 표본의 반사계수와 정규값, 실제 단위 및 표본별 기록 상태를 구분한다.
 
 use super::{array, chart::chart_point, pair};
-use crate::result_view::{network::{impedance, sample_state, scalar}, status, table_with_spans};
-use gpui::{Div, div, prelude::*};
+use crate::result_view::{network::{impedance, sample_state, scalar}, status, table_with_cells};
+use gpui::{Div, Stateful, div, prelude::*, rems};
 use serde_json::Value;
 
 /// @brief 구동점의 실수와 허수 성분은 코어가 환산한 유한한 쌍에서만 표시한다.
-pub(super) fn marker_table(sample: &Value, admittance: bool, index: usize, total: usize) -> Div
+pub(super) fn marker_table(
+    sample: &Value, admittance: bool, index: usize, total: usize, compact: bool,
+) -> (Stateful<Div>, Div)
 {
     let (unit, title, physical, p_state, normalized, n_state) = if admittance
     {
@@ -67,8 +69,11 @@ pub(super) fn marker_table(sample: &Value, admittance: bool, index: usize, total
     }
     rows.push(("smith-marker-origin", "자료", origin.to_owned()));
     let rows = rows.into_iter().map(|(id, label, value)| (id.to_owned(), vec![label.to_owned(), value])).collect();
-    div().flex().flex_col().gap_2()
-        .child(table_with_spans("smith-marker-table", "Smith 기록 표본", &["항목", "선택 값"], &[2, 3], rows))
+    // 공통 표의 위아래 4/16 rem 여백 중 3/16만 줄여 글자 크기와 열 비율은 유지한다.
+    let table = table_with_cells("smith-marker-table", "Smith 기록 표본", &["항목", "선택 값"], &[2, 3], rows,
+        |_, row| row, |_, _, cell| cell.when(compact, |cell| cell.my(rems(-3. / 16.))))
+        .when(compact, |table| table.line_height(rems(17. / 16.)));
+    let notes = div().flex().flex_col().gap_2()
         .child(status("smith-marker-state", caption))
         .when(sample["smith_valid"] == true && chart_point(sample).is_none(), |panel|
         {
@@ -89,7 +94,8 @@ pub(super) fn marker_table(sample: &Value, admittance: bool, index: usize, total
             };
             Some(status(format!("smith-reason-{index}"), reason.to_owned()))
         }))
-        .child(status("smith-termination", termination.to_owned()))
+        .child(status("smith-termination", termination.to_owned()));
+    (table, notes)
 }
 
 /// @brief 주파수 미기록과 실제 0 Hz 표본을 구별한다.

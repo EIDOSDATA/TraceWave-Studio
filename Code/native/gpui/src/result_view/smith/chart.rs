@@ -9,6 +9,12 @@ use tracewave_core::Project;
 
 const MAX_EXTENT: f64 = 2.;
 
+/// @brief 주파수 범위와 선택한 M1도 본문에 함께 들어오도록 실제 높이에서 여유를 뺀다.
+pub(super) fn chart_height(viewport: Pixels) -> Pixels
+{
+    (viewport - px(84.)).clamp(px(140.), px(346.))
+}
+
 impl SmithView
 {
     /// @brief 차트와 마커를 같은 변환으로 그리고 마우스 선택은 화면에 표시한 표본에 한정한다.
@@ -18,8 +24,9 @@ impl SmithView
         let chart = Chart::new(&values, self.admittance);
         let bounds = self.bounds.clone();
         let marker = self.marker;
-        self.chart_focus.track(div().id("smith-chart").accessibility_id("smith-chart").role(Role::Image)
-            .aria_label(title).w_full().h(px(346.))
+        div().child(div().id("smith-chart").accessibility_id("smith-chart").role(Role::Image)
+            .track_focus(&self.chart_focus.handle()).aria_label(title).w_full()
+            .h(chart_height(self.viewport.bounds().size.height))
             .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd5deea))
             .focus(|style| style.border_color(rgb(0x1464ce)))
             .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|

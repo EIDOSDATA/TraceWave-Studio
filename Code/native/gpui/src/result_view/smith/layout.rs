@@ -38,13 +38,22 @@ impl SmithView
         {
             let index = *index;
             let text = format!("{}번 표본을 읽지 못했습니다. 원본을 확인한 뒤 다시 읽으십시오. {error}", index + 1);
-            let retry = command(&self.chart_focus, "smith-retry", "같은 표본 다시 읽기", 75, cx, move |view, project|
+            let request = self.retry;
+            let button = control("smith-retry", "같은 표본 다시 읽기", 75).px_2().py_1().text_sm();
+            let retry = crate::result_view::workbench::command(button, cx, move |view, project|
             {
+                if !super::current_retry(request, view.smith.retry, index, view.smith.error.as_ref())
+                {
+                    return None;
+                }
                 view.smith.read(project, &view.detail, index);
                 Some(view.smith.chart_focus.handle())
             });
-            return panel.items_start().child(div().id("smith-error").accessibility_id("smith-error")
-                .role(Role::Alert).aria_label(text.clone()).child(text)).child(retry);
+            let message = div().id("smith-error").accessibility_id("smith-error")
+                .role(Role::Alert).aria_label(text.clone()).child(text);
+            let recovery = div().id(format!("smith-retry-{request}")).flex().flex_col().items_start().gap_2()
+                .child(message).child(retry.track_focus(&self.chart_focus.handle()));
+            return panel.child(self.chart_focus.track_input(recovery));
         }
         if detail["available_views"]["smith"] != true
         {
@@ -95,17 +104,22 @@ impl SmithView
         let first = frequency(&points[0]);
         let last = frequency(&points[points.len() - 1]);
         let span = format!("{}–{last} · 표본 {}~{end}번 · 총 {total}개", first.trim_end_matches(" GHz"), offset + 1);
-        let chart = div().id("smith-chart-area").min_w_0().flex_basis(px(390.)).flex_grow(3.).flex().flex_col().gap_2()
+        let contents = div().min_w_0().flex().flex_col().gap_1()
             .child(self.plot(title, cx))
             .child(status("smith-frequency-span", span))
             .child(status("smith-chart-keys", format!("M1 · {}번 · {} · 좌우 방향키로 이동", index + 1, frequency(sample)))
                 .text_color(rgb(0x1157b3)));
+        let chart = div().id("smith-chart-area").min_w_0().flex_basis(px(390.)).flex_grow(3.)
+            .child(self.chart_focus.track_input(contents));
+        let compact = self.viewport.bounds().size.height < px(380.);
+        let (table, notes) = marker_table(sample, self.admittance, index, total, compact);
         let marker = div().id("smith-marker-area").min_w_0().flex_basis(px(335.)).flex_grow(1.).flex().flex_col().gap_2()
             .child(self.browse(offset, total, cx))
             .child(self.marker_focus.track(div().id("smith-marker-focus").accessibility_id("smith-marker-focus").role(Role::Group)
                 .aria_label(format!("Smith 선택 표본 · M1 · {}번 · 총 {total}개", index + 1))
                 .border_1().border_color(rgb(0xffffff)).focus(|style| style.border_color(rgb(0x1464ce)))
-                .child(marker_table(sample, self.admittance, index, total))));
+                .child(table)))
+            .child(notes);
         panel.child(controls).child(div().flex().flex_wrap().items_start().gap_3().child(chart).child(marker))
     }
 

@@ -108,3 +108,28 @@ fn distinguishes_dc_from_missing_frequency()
     assert_eq!(frequency(&json!({"frequency_hz":3280000000_u64})), "3.280000000 GHz");
     assert_eq!(frequency(&Value::Null), "미정");
 }
+
+/// @brief 오류를 다시 읽으면 같은 순번이 실패해도 앞선 재시도 단추는 더는 유효하지 않다.
+#[test]
+fn smith_retry_is_limited_to_one_failure()
+{
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
+    let error = (65, "원문".to_owned());
+    assert!(!super::current_retry(first, second, 65, Some(&error)));
+    assert!(!super::current_retry(second, second, 66, Some(&error)));
+    assert!(!super::current_retry(second, second, 65, None));
+    assert!(super::current_retry(second, second, 65, Some(&error)));
+}
+
+/// @brief 넓은 창은 기본 높이를 유지하고 작은 창에선 M1과 범위 표시를 위한 공간을 남긴다.
+#[test]
+fn smith_chart_size_keeps_the_selected_frequency()
+{
+    use super::chart::chart_height;
+    use gpui::px;
+    assert_eq!(chart_height(px(800.)), px(346.));
+    assert_eq!(chart_height(px(300.)), px(216.));
+    assert_eq!(chart_height(px(259.)), px(175.));
+    assert_eq!(chart_height(px(125.)), px(140.));
+}
