@@ -1,45 +1,22 @@
 //! @brief 현재·보존 개정과 완료 해석을 페이지별로 열고 선택한 행의 초점 위치를 추적한다.
 
 use super::{PAGE_SIZE, Project, ResultView, Scope, Uuid, Workspace, array, control, section_title, status, workbench::invoke};
-use crate::workspace::{named_control, named_control_frame, scroll_focus};
-use gpui::{Context, Div, FocusHandle, FontWeight, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window,
+use crate::workspace::{FocusTarget, named_control, named_control_frame};
+use gpui::{Context, Div, FocusHandle, FontWeight, ScrollHandle, Stateful, Window,
     div, prelude::*, px, rgb};
 use serde_json::Value;
-
-/// @brief 원본 목록의 초점과 스크롤 위치를 함께 보관한다.
-struct Target
-{
-    focus: FocusHandle,
-    anchor: ScrollAnchor,
-    _watch: Subscription,
-}
-
-impl Target
-{
-    fn new(order: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
-    {
-        let focus = cx.focus_handle().tab_index(order).tab_stop(true);
-        let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let watch = scroll_focus(&focus, &anchor, window, cx);
-        Self { focus, anchor, _watch: watch }
-    }
-
-    fn track(&self, button: Stateful<Div>) -> Stateful<Div>
-    {
-        button.track_focus(&self.focus).anchor_scroll(Some(self.anchor.clone()))
-    }
-}
 
 /// @brief 목록 범위와 각 행의 키보드 이동을 중앙 작업면에서 분리한다.
 pub(super) struct SourceList
 {
     pub(super) scroll: ScrollHandle,
     generation: Uuid,
-    scopes: [Target; 3],
-    back: Target,
-    rows: [Target; PAGE_SIZE],
-    previous: Target,
-    next: Target,
+    pub(super) change: FocusTarget,
+    scopes: [FocusTarget; 3],
+    back: FocusTarget,
+    rows: [FocusTarget; PAGE_SIZE],
+    previous: FocusTarget,
+    next: FocusTarget,
 }
 
 impl SourceList
@@ -47,16 +24,16 @@ impl SourceList
     /// @brief 결과 원본 목록은 중앙 차트 스크롤과 별도로 이동한다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let scroll = ScrollHandle::new();
         Self
         {
             generation: Uuid::new_v4(),
-            scopes: std::array::from_fn(|index| Target::new(21 + index as isize, &scroll, window, cx)),
-            back: Target::new(24, &scroll, window, cx),
-            rows: std::array::from_fn(|index| Target::new(25 + index as isize, &scroll, window, cx)),
-            previous: Target::new(31, &scroll, window, cx),
-            next: Target::new(32, &scroll, window, cx),
-            scroll,
+            change: FocusTarget::new(20, window, cx),
+            scopes: std::array::from_fn(|index| FocusTarget::new(21 + index as isize, window, cx)),
+            back: FocusTarget::new(24, window, cx),
+            rows: std::array::from_fn(|index| FocusTarget::new(25 + index as isize, window, cx)),
+            previous: FocusTarget::new(31, window, cx),
+            next: FocusTarget::new(32, window, cx),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -68,13 +45,13 @@ impl SourceList
 
     /// @brief 현재 목록에서 렌더링한 조작만 실행하고 기존 행의 키보드 초점과 스크롤은 유지한다.
     fn command(
-        &self, target: &Target, button: Stateful<Div>, cx: &mut Context<Workspace>,
+        &self, target: &FocusTarget, button: Stateful<Div>, cx: &mut Context<Workspace>,
         action: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + 'static,
-    ) -> Stateful<Div>
+    ) -> Div
     {
         let generation = self.generation;
-        let focus = target.focus.clone();
-        invoke(target.track(button), cx, move |workspace, window, cx|
+        let focus = target.handle();
+        let button = invoke(button, cx, move |workspace, window, cx|
         {
             let Some((view, _)) = workspace.visible_results() else
             {
@@ -86,10 +63,20 @@ impl SourceList
             }
             if let Some(destination) = workspace.update_results(&action).flatten()
             {
+                // 원본 누락으로 목록 높이가 바뀌어도 같은 행에는 초점 진입 이벤트가 다시 오지 않는다.
+                if destination == focus && let Some((view, _)) = workspace.visible_results()
+                {
+                    let list = &view.source_list;
+                    if let Some(item) = list.rows.iter().chain(&list.scopes).find(|item| item.handle() == destination)
+                    {
+                        item.reveal_after_layout(&workspace.scroll);
+                    }
+                }
                 destination.focus(window, cx);
             }
             cx.notify();
-        })
+        });
+        target.track_in_panel(button, &self.scroll)
     }
 }
 
@@ -129,11 +116,11 @@ impl ResultView
     {
         visible_source(array(&self.page["items"]), &self.displayed_detail()["source"])
             .and_then(|index| self.source_list.rows.get(index))
-            .unwrap_or(&self.source_list.scopes[0]).focus.clone()
+            .unwrap_or(&self.source_list.scopes[0]).handle()
     }
 
     /// @brief 원본의 개정과 스냅샷 식별자를 함께 넘기며 복소 자료가 없는 행은 선택하지 않는다.
-    pub(super) fn sources(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
+    pub(super) fn sources(&self, compact: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let list = &self.source_list;
         let active = match self.scope
@@ -150,23 +137,28 @@ impl ResultView
             list.command(&list.scopes[index], button, cx, move |view, project|
             {
                 view.open_scope(project, scope);
-                Some(view.source_list.scopes[index].focus.clone())
+                Some(view.source_list.scopes[index].handle())
             })
         });
         // 공개 자동화 ID는 유지하고 접근성 트리의 내부 경로만 조회마다 구분한다.
+        let header = div().flex().gap_2()
+            .when(compact, |bar| bar.flex_wrap().items_center().gap_1())
+            .when(!compact, |bar| bar.flex_col())
+            .child(section_title("결과 원본").text_sm().font_weight(FontWeight::SEMIBOLD)
+                .px_2().py_2().bg(rgb(0xf4f7fb)).when(compact, |label| label.py_1()))
+            .child(div().flex().flex_wrap().gap_1().children(scopes));
         let mut panel = div().id(format!("result-source-list-{}", list.generation)).flex_none().flex().flex_col().gap_2()
             .when(self.docked(), |panel| panel.w_full().p_2().text_sm())
+            .when(compact, |panel| panel.py_1().gap_1())
             .when(!self.docked(), |panel| panel.w(px(326.)))
-            .child(section_title("결과 원본").text_sm().font_weight(FontWeight::SEMIBOLD)
-                .px_2().py_2().bg(rgb(0xf4f7fb)))
-            .child(div().flex().flex_wrap().gap_1().children(scopes));
+            .child(header);
         if matches!(self.scope, Scope::Archived { .. })
         {
             let back = control("results-back-revisions", "보존 개정으로 돌아가기", 24);
             panel = panel.child(list.command(&list.back, back, cx, |view, project|
             {
                 view.open_scope(project, Scope::Revisions);
-                Some(view.source_list.scopes[1].focus.clone())
+                Some(view.source_list.scopes[1].handle())
             }));
         }
         let rows = array(&self.page["items"]);
@@ -194,7 +186,7 @@ impl ResultView
                     panel = panel.child(list.command(target, button, cx, move |view, project|
                     {
                         view.open_scope(project, Scope::Archived { revision, snapshot });
-                        Some(view.source_list.back.focus.clone())
+                        Some(view.source_list.back.handle())
                     }));
                 }
                 continue;
@@ -234,7 +226,7 @@ impl ResultView
             panel = panel.child(list.command(target, button, cx, move |view, project|
             {
                 view.select(project, source.clone());
-                view.chart_handle().or_else(|| Some(view.source_list.rows[index].focus.clone()))
+                view.chart_handle().or_else(|| Some(view.source_list.rows[index].handle()))
             }));
         }
         if self.page.is_null()
@@ -262,7 +254,7 @@ impl ResultView
             row = row.child(list.command(&list.previous, previous, cx, move |view, project|
             {
                 view.read_list(project, offset.saturating_sub(PAGE_SIZE), view.page["catalog_hash"].clone());
-                (view.page["offset"] == 0).then(|| view.source_list.next.focus.clone())
+                (view.page["offset"] == 0).then(|| view.source_list.next.handle())
             }));
         }
         if let Some(next) = self.page["next_offset"].as_u64()
@@ -271,7 +263,7 @@ impl ResultView
             row = row.child(list.command(&list.next, button, cx, move |view, project|
             {
                 view.read_list(project, next as usize, view.page["catalog_hash"].clone());
-                view.page["next_offset"].is_null().then(|| view.source_list.previous.focus.clone())
+                view.page["next_offset"].is_null().then(|| view.source_list.previous.handle())
             }));
         }
         row

@@ -478,7 +478,7 @@ impl ResultView
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
                 .child(div().flex_none().flex().flex_col().gap_3()
-                    .when(!matches!(self.tab, Tab::Studies | Tab::Sweep | Tab::Matching), |side| side.child(self.sources(cx)))
+                    .when(!matches!(self.tab, Tab::Studies | Tab::Sweep | Tab::Matching), |side| side.child(self.sources(false, cx)))
                     .when(self.tab == Tab::Studies, |side| side.child(self.study.render_list(cx)))
                     .when(self.tab == Tab::Sweep, |side| side.child(self.sweep.render_list(cx)))
                     .when(self.tab == Tab::Matching, |side| side.child(self.matching.render_list(cx))))
@@ -582,7 +582,7 @@ impl ResultView
         }
         if self.detail.is_null()
         {
-            return panel.child(self.unselected(project,cx));
+            return panel.child(self.unselected(project, false, cx));
         }
         if self.tab == Tab::Network
         {

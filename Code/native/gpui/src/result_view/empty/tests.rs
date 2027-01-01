@@ -95,6 +95,17 @@ fn preparation_is_distinct_from_an_empty_or_unrecorded_source()
     assert_eq!(message(None, false, true, true).0, "결과 원본을 선택하십시오.");
 }
 
+/// @brief 빈 프로젝트에서 파일 가져오기와 해석 입력을 안내하고, 등록된 원본의 선택과 구분한다.
+#[test]
+fn first_visit_offers_import_and_review_without_suggesting_a_missing_source()
+{
+    let (_, next) = message(None, false, false, false);
+    assert!(next.contains("기존 결과 파일을 가져오거나"));
+    assert!(next.contains("해석 입력"));
+    assert_ne!(next, message(None, false, true, true).1);
+    assert_ne!(next, message(None, false, false, true).1);
+}
+
 /// @brief 같은 작업으로 복귀해도 이전 조회의 접근성 단추를 다시 살리지 않는다.
 #[test]
 fn returning_to_the_same_job_expires_the_previous_controls()

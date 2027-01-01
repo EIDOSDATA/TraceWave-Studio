@@ -75,7 +75,11 @@ impl ResultView
         {
             return workbench.child(content.child(self.related_views(project, cx)));
         }
-        let reversed = side_widths(width).is_some() && crate::preferences::layout(cx).reverse_results();
+        let sides = side_widths(width);
+        let reversed = sides.is_some() && crate::preferences::layout(cx).reverse_results();
+        let empty = self.displayed_detail().is_null() && matches!(self.tab,
+            Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field);
+        let compact = empty && sides.is_none();
         let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
             .role(Role::Group).min_h_0().flex_none().bg(rgb(0xffffff))
             .when(reversed, |panel| panel.border_l_1()).when(!reversed, |panel| panel.border_r_1())
@@ -90,7 +94,7 @@ impl ResultView
         }
         else
         {
-            sources.aria_label("결과 원본 선택").track_scroll(&self.source_list.scroll).child(self.sources(cx))
+            sources.aria_label("결과 원본 선택").track_scroll(&self.source_list.scroll).child(self.sources(compact, cx))
         };
         let conditions = div().id("results-properties").accessibility_id("results-properties")
             .role(Role::Group).aria_label("결과 속성").flex_none().bg(rgb(0xffffff))
@@ -99,24 +103,23 @@ impl ResultView
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
             .child(self.properties(project));
-        let empty = self.displayed_detail().is_null() && matches!(self.tab,
-            Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field);
+        // 좁은 창에서 선택 전에는 고정 탭이 분석 종류를 표시하므로 같은 제목을 한 번 더 쌓지 않는다.
+        let result = if compact { self.unselected(project, true, cx) } else { self.result(project, cx) };
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .when(empty && side_widths(width).is_some(), |body| body.flex_grow(1.))
-            .child(self.result(project, cx))
-            .when_some(self.error.as_ref(), |body, error|
+            .when(empty && sides.is_some(), |body| body.flex_grow(1.))
+            .child(result)
+            .when_some(self.error.as_ref().filter(|_| !empty), |body, error|
             {
-                body.child(div().id("results-error").accessibility_id("results-error").role(Role::Alert)
-                    .aria_label(error.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(error.clone()))
+                body.child(error_notice(error))
             });
         let content = content.bg(rgb(0xffffff)).text_sm().px_3().py_2();
-        if let Some((left, right)) = side_widths(width)
+        if let Some((left, right)) = sides
         {
             return workbench.child(div().flex().flex_1().min_h_0().w_full()
                 .when(reversed, |row| row.flex_row_reverse())
                 .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll()));
         }
-        workbench.child(content.child(sources.w_full().max_h(px(192.))).child(body).child(conditions.w_full()))
+        workbench.child(content.child(sources.w_full().max_h(stacked_source_height(empty))).child(body).child(conditions.w_full()))
     }
 
     /// @brief 분석 탭에서 제공하는 속성만 작업대의 속성 패널에 표시한다.
@@ -186,7 +189,7 @@ impl ResultView
             .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies | Tab::Matching) && self.displayed_detail().is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);
-                bar.child(command(button, cx, |view, _| Some(view.source_focus())))
+                bar.child(self.source_list.change.track(command(button, cx, |view, _| Some(view.source_focus()))))
             })
     }
 
@@ -267,6 +270,19 @@ impl ResultView
     }
 }
 
+/// @brief 원본을 고르기 전에는 먼저 선택할 행과 상태·복구 안내를 같은 본문 안에 둔다.
+fn stacked_source_height(empty: bool) -> Pixels
+{
+    px(if empty { 116. } else { 192. })
+}
+
+/// @brief 선택 오류는 빈 상태의 안내와 함께, 나머지 분석 오류는 결과 다음에 한 번만 표시한다.
+pub(super) fn error_notice(error: &str) -> Stateful<Div>
+{
+    div().id("results-error").accessibility_id("results-error").role(Role::Alert)
+        .aria_label(error.to_owned()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(error.to_owned())
+}
+
 /// @brief 가려진 버튼의 접근성 실행도 포인터와 같은 결과 조회와 초점 복귀를 거친다.
 pub(super) fn command(
     button: Stateful<Div>, cx: &mut Context<Workspace>,
@@ -298,7 +314,7 @@ pub(super) fn invoke(
 #[cfg(test)]
 mod tests
 {
-    use super::{px, same_result, side_widths};
+    use super::{px, same_result, side_widths, stacked_source_height};
     use serde_json::json;
 
     /// @brief 자료 해시가 같아도 다른 실행과 다른 개정의 결과에는 고정 마커를 넘기지 않는다.
@@ -347,5 +363,27 @@ mod tests
             let (left, right) = side_widths(px(width)).unwrap();
             assert!(px(width) - left - right >= px(510.));
         }
+    }
+
+    /// @brief 작은 창의 144 DPI와 앱 125%에서 원본 두 줄과 누락 상태·조치·오류를 함께 표시한다.
+    #[test]
+    fn stacked_missing_source_keeps_the_row_and_recovery_visible()
+    {
+        let list = stacked_source_height(true) * 1.5;
+        // 두 줄 원본 94, 위아래 스크롤 여유 각 9. 본문은 고정 탭과 작업 도크 사이의 389픽셀이다.
+        assert!(list >= px(94. + 2. * 9.));
+        let prompt = px(15. + 15. + 8. + 55. + 8. + 42. + 8. + 57.);
+        assert!(list + prompt <= px(389.));
+        assert!(stacked_source_height(false) * 1.5 + prompt > px(389.));
+    }
+
+    /// @brief 빈 프로젝트에는 가져오기와 해석 검토 단추가 함께 들어가며 차트가 열리면 기존 높이를 쓴다.
+    #[test]
+    fn stacked_first_visit_shows_both_actions_before_import()
+    {
+        let list = stacked_source_height(true) * 1.5;
+        let actions = px(15. + 15. + 8. + 55. + 8. + 42. + 8. + 58.);
+        assert!(list + actions <= px(455.));
+        assert_eq!(stacked_source_height(false), px(192.));
     }
 }

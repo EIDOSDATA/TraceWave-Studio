@@ -82,7 +82,7 @@ fn message(
         Some(_) =>
             ("완료 작업의 결과 자료를 확인하십시오", "작업의 입력 개정과 결과 목록의 범위를 확인하십시오."),
         None =>
-            ("아직 조회할 결과가 없습니다", "기존 결과를 열거나 해석 입력을 확인하십시오."),
+            ("아직 조회할 결과가 없습니다", "기존 결과 파일을 가져오거나 해석 입력을 확인하세요."),
     }
 }
 
@@ -129,7 +129,7 @@ impl ResultView
     }
 
     /// @brief 목록의 등록 항목과 선택한 작업의 실제 완료 여부를 독립적으로 표시한다.
-    pub(super) fn unselected(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn unselected(&self, project: &Project, compact: bool, cx: &mut Context<Workspace>) -> Div
     {
         let job = attempt(project, self.scope);
         let origin = job.as_ref().and_then(|job| self.origins.latest(job.job));
@@ -156,12 +156,17 @@ impl ResultView
             let (title, next) = message(job.as_ref(), publication.is_some(), selectable, !items.is_empty());
             (title.to_owned(), next)
         };
-        let center = div().w_full().flex_grow(1.).flex().flex_col().gap_3().items_center().justify_center()
-            .min_h(px(230.)).py_3()
+        let center = div().w_full().flex_grow(1.).flex().flex_col().items_center()
+            .when(!compact, |panel| panel.gap_3().justify_center().min_h(px(230.)).py_3())
+            .when(compact, |panel| panel.py_1().gap_1())
             .child(div().id("result-empty-state").accessibility_id("result-empty-state")
                 .role(Role::Status).aria_label(title.clone()).font_weight(FontWeight::SEMIBOLD)
                 .text_lg().text_color(rgb(0x20344c)).child(title))
             .child(label("result-empty-next", next.to_owned()))
+            .when_some(self.error.as_ref(), |card, error|
+            {
+                card.child(super::workbench::error_notice(error).max_w_full().when(compact, |notice| notice.py_1()))
+            })
             .when_some(origin.filter(|_| self.error.is_none()), |card, origin| match origin
             {
                 Ok(item) => card.child(super::rf::attempt_card(item)),
