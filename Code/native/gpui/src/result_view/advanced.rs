@@ -25,7 +25,8 @@ pub(super) struct AdvancedView
     scope_focus: [FocusTarget; ANALYSES.len()],
     row_scroll: [ScrollAnchor; ANALYSES.len()],
     reveal: Rc<Cell<Option<usize>>>,
-    transfer: FocusTarget,
+    viewport: ScrollHandle,
+    transfer: crate::scroll_target::Target,
     report: Option<Value>,
     error: Option<String>,
     back: Option<ReturnSource>,
@@ -43,7 +44,8 @@ impl AdvancedView
             scope_focus: std::array::from_fn(|index| FocusTarget::new(42 + index as isize, window, cx)),
             row_scroll: std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone())),
             reveal: Rc::new(Cell::new(None)),
-            transfer: FocusTarget::new(47, window, cx),
+            viewport: scroll.clone(),
+            transfer: crate::scroll_target::Target::new(cx.focus_handle().tab_index(47).tab_stop(true), window, cx),
             report: None,
             error: None,
             back: None,
@@ -102,23 +104,35 @@ impl AdvancedView
     {
         let current = self.current(detail);
         // 같은 실행을 가리키는 등록 자료라도 각 조회의 복귀 대상과 설명 단추는 구분한다.
-        let mut body = div().id(format!("advanced-view-{}", self.generation))
-            .min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
-            .child(status("advanced-r1", "현재 R1 평면 PCB 해석은 아래 고급 분석 입력 없이 실행할 수 있습니다.".to_owned())
+        let support = div().min_w_0().w_full().flex().flex_col().gap_2()
+            .child(status("advanced-r1", "R1에서 지원하는 평면 PCB 해석에는 계측기나 아래 고급 분석 자료가 필요 없습니다.".to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x1157b3)))
             .child(self.support_table(current.filter(|_| self.error.is_none()), cx));
+        // 첫 설명으로 진입하면 표 머리글 위의 기본 해석 범위도 함께 보여 준다.
+        let body = div().id(format!("advanced-view-{}", self.generation))
+            .min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
+            .child(if self.selected.is_none()
+            {
+                self.scope_focus[0].track_input_section(support)
+            }
+            else
+            {
+                support
+            });
+        let mut transfer = div().min_w_0().flex().flex_col().gap_2();
         if let Some(report) = current
         {
-            body = body.child(conditions::port_conditions(report, &detail["descriptor"]))
+            transfer = transfer.child(conditions::port_conditions(report, &detail["descriptor"]))
                 .children(self.navigation(report, cx));
         }
         let mismatch = self.report.is_some() && current.is_none();
         let error = self.error.as_deref().or_else(|| mismatch.then_some("선택한 결과와 고급 분석의 원본이 다릅니다. 결과를 다시 선택하십시오."));
-        body.when_some(error.map(str::to_owned), |body, message|
+        let transfer = transfer.when_some(error.map(str::to_owned), |body, message|
         {
             body.child(div().id("advanced-source-error").accessibility_id("advanced-source-error")
                 .role(Role::Alert).aria_label(message.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
-        })
+        });
+        body.child(self.transfer.track_from_end(&self.viewport, transfer))
     }
 
     /// @brief 오른쪽 속성에 현재 원본의 당시 입력과 조회 조건을 표시한다.

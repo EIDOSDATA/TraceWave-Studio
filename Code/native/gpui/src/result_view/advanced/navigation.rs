@@ -3,7 +3,7 @@
 use super::{AdvancedView, conditions};
 use crate::result_view::{PAGE_SIZE, ResultView, Scope, Tab, array, workbench::{command, same_result}};
 use crate::workspace::{Workspace, control};
-use gpui::{Context, Div};
+use gpui::{Context, Div, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::Project;
 
@@ -34,24 +34,33 @@ impl AdvancedView
         };
         let expected = identity(report);
         let generation = self.generation;
-        let button = control(id, title, 47);
-        Some(self.transfer.track(command(button, cx, move |view, project|
+        let button = control(id, title, 47).track_focus(&self.transfer.focus);
+        Some(div().flex().child(command(button, cx, move |view, project|
         {
-            if view.tab != Tab::Advanced || view.advanced.generation != generation || !same_result(&expected, &view.detail)
+            if view.tab != Tab::Advanced || !current_source(generation, view.advanced.generation, &expected, &view.detail)
             {
                 return None;
             }
             if let Err(error) = view.follow_analysis_source(project)
             {
+                // 등록 자료는 같아도 오류를 복구하는 새 단추로만 다시 요청할 수 있다.
+                view.advanced.generation = uuid::Uuid::new_v4();
                 view.advanced.error = Some(error);
             }
             if view.advanced.report.is_none()
             {
                 return Some(view.advanced.entry_handle());
             }
-            Some(view.advanced.transfer.handle())
+            view.advanced.transfer.request();
+            Some(view.advanced.transfer.focus.clone())
         })))
     }
+}
+
+/// @brief 같은 해시의 원본을 복원한 경우에도 실패한 열기 요청이 현재 명령을 대신하지 않는다.
+pub(super) fn current_source(previous: uuid::Uuid, active: uuid::Uuid, expected: &Value, detail: &Value) -> bool
+{
+    previous == active && same_result(expected, detail)
 }
 
 impl ResultView

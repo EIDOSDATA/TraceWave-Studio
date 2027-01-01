@@ -186,3 +186,20 @@ fn recovery_guidance_requires_an_artifact_failure()
     let invalid = Error::Schema("E_HASH라는 이름");
     assert_eq!(source_error(invalid), "E_SCHEMA E_HASH라는 이름");
 }
+
+/// @brief 해시가 같은 복구본에 실패 전 요청을 재사용하거나 다른 등록 자료로 옮기지 않는다.
+#[test]
+fn failed_navigation_expires_before_retry()
+{
+    use super::navigation::current_source;
+    let (library, calculation) = records();
+    let detail = description(&library);
+    let previous = uuid::Uuid::new_v4();
+    let active = uuid::Uuid::new_v4();
+    assert!(!current_source(previous, active, &library, &detail));
+    assert!(!current_source(active, active, &calculation, &detail));
+    assert!(current_source(active, active, &library, &detail));
+    let mut changed = detail;
+    changed["pin"]["dataset_sha256"] = json!("different");
+    assert!(!current_source(active, active, &library, &changed));
+}

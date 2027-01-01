@@ -133,7 +133,7 @@ impl AdvancedView
                 };
                 let button = control(id, title, 42 + index as isize).aria_label(label)
                     .aria_expanded(selected).text_sm().px_1().py_1();
-                let action = self.scope_focus[index].track(command(button, cx, move |view, _|
+                let action = command(button, cx, move |view, _|
                 {
                     if view.tab != crate::result_view::Tab::Advanced || view.advanced.generation != generation
                     {
@@ -143,7 +143,15 @@ impl AdvancedView
                     panel.selected = toggle(panel.selected, index);
                     panel.reveal.set(panel.selected);
                     Some(panel.scope_focus[index].handle())
-                }));
+                });
+                let action = if index == 0 && self.selected.is_none()
+                {
+                    div().child(action.track_focus(&self.scope_focus[index].handle()))
+                }
+                else
+                {
+                    self.scope_focus[index].track(action)
+                };
                 analysis_row(format!("{id}-row"), index + 1).anchor_scroll(Some(self.row_scroll[index].clone()))
                     .when(index % 2 == 1, |row| row.bg(rgb(0xf4f7fb)))
                     .when(selected, |row| row.bg(rgb(0xeaf3ff)))
@@ -177,5 +185,5 @@ fn analysis_cell(id: &str, column: usize, role: Role) -> Stateful<Div>
 {
     let id: gpui::SharedString = id.to_owned().into();
     div().id(id.clone()).accessibility_id(id).role(role).aria_column_index(column)
-        .col_span([3, 5, 2, 2][column]).text_size(gpui::px(13.))
+        .col_span([3, 5, 2, 2][column]).text_size(gpui::rems(13. / 16.))
 }
