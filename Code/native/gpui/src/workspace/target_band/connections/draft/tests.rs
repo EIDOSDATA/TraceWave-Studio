@@ -73,3 +73,33 @@ fn missing_terminals_are_not_equal_conductors()
     assert_eq!(pair.duplicate(), None);
     assert_eq!(pair.endpoint(0, &Value::Null).0, "대상 A · 미정");
 }
+
+/// @brief 같은 규칙을 재편집하거나 어느 한쪽 선택창이 열리면 적용과 취소를 모두 차단한다.
+#[test]
+fn edit_actions_belong_to_the_open_draft_only()
+{
+    let old = uuid::Uuid::new_v4();
+    let current = uuid::Uuid::new_v4();
+    assert!(super::edit_allowed(current, None, current));
+    assert!(!super::edit_allowed(current, None, old));
+    for side in 0..2
+    {
+        let picker = Some((side, uuid::Uuid::new_v4()));
+        assert!(!super::edit_allowed(current, picker, current));
+        assert!(!super::edit_allowed(current, picker, old));
+    }
+}
+
+/// @brief 최초 거절 뒤 사유만 교정하면 경고가 사라지고 조합 도중에 다시 생기지 않는다.
+#[test]
+fn reason_feedback_follows_the_committed_input_after_rejection()
+{
+    assert!(super::reason_issue(false, Some("")).is_none());
+    for invalid in ["", "   ", "분리\0확인", &"분".repeat(513)]
+    {
+        assert!(super::reason_issue(true, Some(invalid)).is_some());
+    }
+    assert!(super::reason_issue(true, None).is_none());
+    assert!(super::reason_issue(true, Some("접촉 경로를 분리로 변경")).is_none());
+    assert!(super::reason_issue(true, Some(&"분".repeat(512))).is_none());
+}

@@ -2,8 +2,8 @@
 
 use super::{Workspace, control, evidence, label, rows, section_title, text, uuid};
 use super::super::{RULE_INCLUSIONS as SCOPES, history::CheckHistory};
-use crate::workspace::navigation_control;
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use crate::workspace::{FocusTarget, navigation_control};
+use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 
@@ -14,24 +14,28 @@ pub(super) struct Verification
 {
     scope: usize,
     history: CheckHistory,
-    focus: FocusHandle,
-    previous: FocusHandle,
-    next: FocusHandle,
+    scopes: [FocusTarget; SCOPES.len()],
+    run: FocusTarget,
+    focus: FocusTarget,
+    previous: FocusTarget,
+    next: FocusTarget,
     archive: archive::Page,
 }
 
 impl Verification
 {
     /// @brief 처음 열 때 전체 도체의 저장된 검사부터 확인한다.
-    pub(super) fn new(project: &Project, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(project: &Project, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
             scope: 0,
             history: CheckHistory::connections(project, SCOPES[0].0),
-            focus: cx.focus_handle().tab_index(77).tab_stop(true),
-            previous: cx.focus_handle().tab_index(78).tab_stop(true),
-            next: cx.focus_handle().tab_index(79).tab_stop(true),
+            scopes: std::array::from_fn(|i| FocusTarget::new(73 + i as isize, window, cx)),
+            run: FocusTarget::new(76, window, cx),
+            focus: FocusTarget::new(77, window, cx),
+            previous: FocusTarget::new(78, window, cx),
+            next: FocusTarget::new(79, window, cx),
             archive: archive::Page::new(cx),
         }
     }
@@ -68,14 +72,14 @@ impl Verification
     {
         let choices = SCOPES.into_iter().enumerate().map(|(index, (key, title))|
         {
-            navigation_control(format!("connection-check-scope-{key}"), title, 73 + index as isize, self.scope == index)
-                .on_click(cx.listener(move |view, _, _, cx| view.select_connection_scope(index, cx)))
+            self.scopes[index].track(navigation_control(format!("connection-check-scope-{key}"), title, 73 + index as isize, self.scope == index)
+                .on_click(cx.listener(move |view, _, _, cx| view.select_connection_scope(index, cx))))
         });
         let panel = div().flex().flex_col().gap_2().child(section_title("도체 검사 범위"))
             .child(div().id("connection-check-scope").accessibility_id("connection-check-scope")
                 .role(Role::Group).aria_label("도체 검사 범위").flex().flex_wrap().gap_2().children(choices)
-                .when(clean && has_rules, |panel| panel.child(control("connection-check-run", "실제 연결 검사", 76)
-                    .on_click(cx.listener(|view, _, window, cx| view.check_saved_connections(window, cx))))))
+                .when(clean && has_rules, |panel| panel.child(self.run.track(control("connection-check-run", "실제 연결 검사", 76)
+                    .on_click(cx.listener(|view, _, window, cx| view.check_saved_connections(window, cx)))))))
             .child(self.history_controls(cx));
         let Some(report) = &self.history.report else
         {
@@ -92,8 +96,8 @@ impl Verification
         };
         let counts = &report["counts"];
         let statistics = &report["statistics"];
-        panel.child(div().id("connection-check-report").accessibility_id("connection-check-report")
-            .role(Role::Group).aria_label("기대 연결 검사 결과").track_focus(&self.focus)
+        let summary = div().id("connection-check-report").accessibility_id("connection-check-report")
+            .role(Role::Group).aria_label("기대 연결 검사 결과")
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("connection-check-revision", format!("{title} {} · {}", text(&report["revision_id"]), SCOPES[self.scope].1)))
@@ -108,7 +112,8 @@ impl Verification
             {
                 panel.child(label("connection-check-stale", "검사 당시의 기대와 판정입니다. 현재 설계의 도체 이동은 사용할 수 없습니다.".to_owned()))
                     .child(self.archive.render(report, cx))
-            }))
+            });
+        panel.child(self.focus.track(summary))
     }
 
     /// @brief 손상된 보고서에서 다른 개정으로 이동할 수 있도록 탐색을 별도 표시한다.
@@ -127,12 +132,10 @@ impl Verification
             {
                 panel.child(label("connection-check-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
             })
-            .when(position > 0, |panel| panel.child(control("connection-check-previous", "이전 검사", 78)
-                .track_focus(&self.previous)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&prior, position - 1, window, cx)))))
-            .when(position + 1 < count, |panel| panel.child(control("connection-check-next", "다음 검사", 79)
-                .track_focus(&self.next)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&next, position + 1, window, cx)))))
+            .when(position > 0, |panel| panel.child(self.previous.track(control("connection-check-previous", "이전 검사", 78)
+                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&prior, position - 1, window, cx))))))
+            .when(position + 1 < count, |panel| panel.child(self.next.track(control("connection-check-next", "다음 검사", 79)
+                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&next, position + 1, window, cx))))))
     }
 }
 
@@ -216,7 +219,7 @@ impl Workspace
             view.error = result.err().map(|error| error.to_string());
             if view.error.is_none() && view.verification.current(&view.report["revision_id"], true).is_some()
             {
-                view.verification.focus.focus(window, cx);
+                view.verification.focus.focus_after_layout(&self.scroll, window, cx);
             }
             cx.notify();
         }

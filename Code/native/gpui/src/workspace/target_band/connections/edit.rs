@@ -23,7 +23,7 @@ impl Connections
     {
         let last_removed = self.pending.as_ref().is_some_and(|pending| pending.removed)
             && rows(&self.report["records"]).len() == 1;
-        if last_removed { self.new_focus.clone() } else { self.edit_focus.clone() }
+        if last_removed { self.new_focus.handle() } else { self.edit_focus.handle() }
     }
 
     pub(in crate::workspace::target_band) fn refresh_saved(&mut self, project: &Project, saved: Uuid, preferred: Option<Uuid>) -> Result<()>
@@ -79,15 +79,15 @@ impl Workspace
         }
     }
 
-    pub(super) fn apply_connection_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_connection_draft(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
+            && let Some(draft) = view.draft.as_mut().filter(|draft| draft.accepts_edit(command))
         {
             let result = (|| {
-                let draft = view.draft.as_ref().ok_or(Error::Conflict("열린 기대 연결 초안이 없습니다."))?;
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("기대 연결의 저장 개정이 없습니다."))?;
                 let (values, reason) = draft.changes(cx)?;
-                if draft.focus_duplicate(window, cx)
+                if draft.focus_duplicate(window, cx) || draft.focus_invalid_reason(window, cx)
                 {
                     return Ok(None);
                 }
@@ -140,8 +140,12 @@ impl Workspace
         }
     }
 
-    pub(super) fn cancel_connection_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn cancel_connection_draft(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.connection_draft_mut().is_some_and(|draft| draft.accepts_edit(command))
+        {
+            return;
+        }
         if self.rule_results_linked_to(LinkedForm::Connection)
         {
             self.close_connections(window, cx);
@@ -165,9 +169,9 @@ impl Workspace
         self.target_band.as_mut()?.connections.as_mut()?.draft.as_mut()
     }
 
-    pub(super) fn pick_connection_side(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn pick_connection_side(&mut self, command: Uuid, side: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(draft) = self.connection_draft_mut()
+        if let Some(draft) = self.connection_draft_mut() && draft.accepts_edit(command)
         {
             draft.pick_side(side, window, cx);
             self.scroll.set_offset(Default::default());
@@ -195,9 +199,9 @@ impl Workspace
         }
     }
 
-    pub(super) fn set_connection_kind(&mut self, kind: &str, cx: &mut Context<Self>)
+    pub(super) fn set_connection_kind(&mut self, command: Uuid, kind: &str, cx: &mut Context<Self>)
     {
-        if let Some(draft) = self.connection_draft_mut()
+        if let Some(draft) = self.connection_draft_mut() && draft.accepts_edit(command)
         {
             draft.set_kind(kind);
             cx.notify();

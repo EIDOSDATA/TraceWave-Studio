@@ -1,7 +1,7 @@
 //! @brief 저장 검사에서 확인된 도체와 실제 연결 성분을 2D 설계에 연결한다.
 
 use super::{Workspace, evidence::Selection, label, rows, section_title, uuid};
-use crate::workspace::named_control;
+use crate::workspace::{FocusTarget, named_control};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*};
 use serde_json::Value;
 use uuid::Uuid;
@@ -12,15 +12,17 @@ pub(super) struct Components
 {
     offsets: [usize; 2],
     error: Option<String>,
+    endpoints: [FocusTarget; 2],
     previous: [FocusHandle; 2],
     next: [FocusHandle; 2],
 }
 
 impl Components
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self { offsets: [0; 2], error: None,
+            endpoints: std::array::from_fn(|side| FocusTarget::new(90 + side as isize, window, cx)),
             previous: std::array::from_fn(|side| cx.focus_handle().tab_index(92 + 10 * side as isize).tab_stop(true)),
             next: std::array::from_fn(|side| cx.focus_handle().tab_index(93 + 10 * side as isize).tab_stop(true)) }
     }
@@ -43,9 +45,10 @@ impl Components
             {
                 let id = uuid(value)?;
                 let title = if side == 0 { "대상 A 위치" } else { "대상 B 위치" };
-                Some(named_control(format!("connection-locate-endpoint-{side}"), title, 90 + side as isize)
+                let locate = named_control(format!("connection-locate-endpoint-{side}"), title, 90 + side as isize)
                     .aria_label(format!("{title} · 2D 설계에서 찾기 · {id}"))
-                    .on_click(cx.listener(move |view, _, window, cx| view.locate_connection_conductor(selection, id, window, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.locate_connection_conductor(selection, id, window, cx)));
+                Some(self.endpoints[side].track(locate))
             })));
 
         panel.children(groups.into_iter().enumerate().filter_map(|(side, group)|

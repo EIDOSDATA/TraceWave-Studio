@@ -4,7 +4,7 @@ use super::{Draft, SIDES, Workspace, control, label, navigation_control, rows, s
 use gpui::{Context, Div, Role, Window, div, prelude::*};
 use uuid::Uuid;
 
-const CHOICES_VISIBLE: usize = 12;
+pub(super) const CHOICES_VISIBLE: usize = 12;
 
 impl Draft
 {
@@ -33,9 +33,10 @@ impl Draft
                     let name = text(&row["label"]).to_owned();
                     let active = self.pair.ids[side] == id;
                     let (visible, spoken) = self.pair.candidate(side, &id, &name);
-                    navigation_control(format!("connection-draft-object-{id}"), &visible, 75 + index as isize, active)
+                    let choice = navigation_control(format!("connection-draft-object-{id}"), &visible, 75 + index as isize, active)
                         .aria_label(spoken)
-                        .on_click(cx.listener(move |view, _, window, cx| view.set_connection_object(request, &id, window, cx)))
+                        .on_click(cx.listener(move |view, _, window, cx| view.set_connection_object(request, &id, window, cx)));
+                    self.candidates[index].track(choice)
                 })))
     }
 
