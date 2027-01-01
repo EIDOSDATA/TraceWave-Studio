@@ -20,7 +20,7 @@ pub(super) fn actions(binding: &Binding, scene: &Projection, cx: &mut Context<Wo
         ("output-step-to-row", "선택 행으로", Change::Row),
         ("output-step-projection-close", "정투영 닫기", Change::Close),
     ];
-    let mut directions = div().min_w_0().flex().flex_wrap().gap_1();
+    let mut directions = div().id(binding.view_controls()).min_w_0().flex().flex_wrap().gap_1();
     let mut selection = div().id(format!("step-bodies-{}", scene.selection_id()))
         .min_w_0().flex().flex_wrap().gap_1();
     let mut order = 192;

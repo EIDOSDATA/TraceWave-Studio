@@ -112,8 +112,21 @@ impl OutputView
     /// @brief 현재 편집과 봉인한 출력 입력을 분리하고 화면 포함 여부와 도면 목록을 구분한다.
     fn options(&self, cx: &mut Context<Workspace>) -> Div
     {
+        // 보존 기록은 긴 안내 대신 한 줄로 범위를 표시해 선택한 몸체의 원본 수치를 함께 보인다.
+        let scope = if self.mode == Mode::Step && self.detail.is_null()
+        {
+            "STEP 생성과 검수에는 계측기가 필요 없습니다. 제작 가능성과 실측 성능은 별도입니다."
+        }
+        else if self.mode == Mode::Step
+        {
+            "형상 검수 · 실측 별도"
+        }
+        else
+        {
+            "제작·실측 적합성 미확립"
+        };
         let mut view = div().min_w_0().flex().flex_col().gap_2().child(section_title("출력 기준").text_sm().bg(rgb(0xf4f7fb)).p_2())
-            .child(label("output-physics","제작·실측 적합성 미확립".to_owned()));
+            .child(label("output-physics", scope.to_owned()));
         if let Some(snapshot) = &self.snapshot
         {
             let source = self.context["source_name"].as_str().unwrap_or("봉인 원본");
@@ -217,7 +230,14 @@ impl OutputView
         }
         else if self.mode == Mode::Step
         {
-            let status = if self.work.has_worker() {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
+            let status = if self.work.has_worker()
+            {
+                "OCCT 실행 파일 확인됨"
+            }
+            else
+            {
+                "OCCT 실행 파일을 찾을 수 없습니다. 보존 기록은 열 수 있습니다."
+            };
             view = view.child(label("output-cad-runtime",status.to_owned()))
                 .child(label("output-step-basis","STEP AP242 · mm · 프로젝트 원점".to_owned()))
                 .child(self.step.properties(&self.detail, self.snapshot.as_ref()));

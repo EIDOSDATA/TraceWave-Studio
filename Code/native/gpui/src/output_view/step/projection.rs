@@ -23,6 +23,12 @@ pub(super) struct Binding
 
 impl Binding
 {
+    /// @brief 같은 봉인본을 사용해도 게시 기록과 별도 수신 기록의 시점 단추를 구분한다.
+    fn view_controls(&self) -> String
+    {
+        format!("step-views-{}", self.job)
+    }
+
     /// @brief 완료된 STEP 게시 및 해당 별도 재검수에만 표시 요청을 만든다.
     pub(super) fn from_record(item: &Value) -> Option<Self>
     {
@@ -75,6 +81,17 @@ enum Change
     Body(Option<bool>),
     Row,
     Close,
+}
+
+/// @brief 좁은 작업대에서만 도크와 출력 탭 사이의 높이에 맞추고 원래 정투영 크기를 상한으로 둔다.
+fn projection_layout(width: f32, height: f32) -> (bool, f32)
+{
+    if height <= 0.
+    {
+        return (false, 320.);
+    }
+    let beside = width >= 620. && height < 470.;
+    (beside, (height - 16.).clamp(100., 320.))
 }
 
 impl StepView
@@ -140,15 +157,28 @@ impl StepView
             };
             let keyboard = binding.clone();
             let pointer = binding.clone();
-            let canvas = scene.render()
+            let area = self.scroll.bounds().size;
+            let (beside, height) = projection_layout(f32::from(area.width), f32::from(area.height));
+            let canvas = scene.render().h(gpui::px(height))
                 .on_key_down(cx.listener(move |workspace, event, window, cx| key(workspace, &keyboard, event, window, cx)))
                 .on_click(cx.listener(move |workspace, event, window, cx| pick(workspace, &pointer, event, window, cx)));
             let status = div().flex().flex_wrap().items_center().justify_between().gap_x_2()
                 .child(label("output-step-scene-status", scene.caption()))
                 .child(label("output-step-selection", selected));
-            let comparison = panel.child(controls::actions(&binding, scene, cx))
-                .child(status)
-                .child(canvas.track_focus(&self.canvas.handle()));
+            let actions = controls::actions(&binding, scene, cx);
+            let canvas = canvas.track_focus(&self.canvas.handle());
+            // 짧은 창에서는 표와 그림을 함께 볼 수 없어도 선택한 몸체와 네 시점은 그림 옆에 둔다.
+            let comparison = if beside
+            {
+                let sidebar = div().w(gpui::relative(0.47)).min_w_0().flex_none().flex().flex_col().gap_2()
+                    .child(status).child(actions);
+                panel.child(div().w_full().min_w_0().flex().items_start().gap_2()
+                    .child(sidebar).child(div().flex_1().min_w_0().child(canvas)))
+            }
+            else
+            {
+                panel.child(actions).child(status).child(canvas)
+            };
             return div().w_full().min_w_0().flex().flex_col().gap_2()
                 .child(self.canvas.track_trailing_preview(comparison))
                 .child(label("output-step-mesh-run", format!("원 게시의 표시 메시 · 실행 {}", scene.run())))
@@ -253,8 +283,19 @@ fn pick(workspace: &mut Workspace, source: &Binding, event: &ClickEvent, window:
 #[cfg(test)]
 mod tests
 {
-    use super::{Binding, Uuid};
+    use super::{Binding, Uuid, projection_layout};
     use serde_json::json;
+
+    /// @brief 검수표가 작업대를 넘어도 초점이 있는 정투영은 가리지 않는다.
+    #[test]
+    fn fit_projection_between_output_tabs_and_job_dock()
+    {
+        assert_eq!(projection_layout(0., 0.), (false, 320.));
+        assert_eq!(projection_layout(692., 290.), (true, 274.));
+        assert_eq!(projection_layout(692., 364.), (true, 320.));
+        assert_eq!(projection_layout(520., 290.), (false, 274.));
+        assert_eq!(projection_layout(1132., 770.), (false, 320.));
+    }
 
     /// @brief 재검수 매니페스트는 원 게시 매니페스트를 대신할 수 없다.
     #[test]
@@ -267,6 +308,9 @@ mod tests
             "manifest_sha256":"b".repeat(64),"result":{"source_manifest_sha256":source}});
         let binding = Binding::from_record(&record).unwrap();
         assert_eq!(binding.digest, source);
+        record["job_id"] = json!(Uuid::from_u128(9));
+        assert_ne!(Binding::from_record(&record).unwrap().view_controls(), binding.view_controls());
+        record["job_id"] = json!(Uuid::from_u128(3));
         record["snapshot"]["revision_id"] = json!(Uuid::from_u128(4));
         assert_ne!(Binding::from_record(&record), Some(binding));
         record["result"]["source_manifest_sha256"] = json!(null);

@@ -89,11 +89,11 @@ impl StepView
         let id = preview["snapshot"]["snapshot_id"].as_str().unwrap_or("미기록");
         let message = if preview["runtime_configured"] == true
         {
-            "출력 전 포함 목록입니다. 게시한 원본에 표시 메시가 있으면 보존 기록에서 정투영을 열 수 있습니다."
+            "STEP 출력 목록은 PCB 해석에 포함되는 대상과 다를 수 있습니다. 가져온 STEP 형상의 전자기 해석은 지원하지 않습니다. 표시 메시가 있는 게시 기록에서 정투영을 열 수 있습니다."
         }
         else
         {
-            "STEP 생성은 OCCT 작업자를 연결한 뒤 재개합니다. 보존 기록은 지금 열 수 있습니다."
+            "STEP을 만들려면 환경 설정에서 OCCT 실행 파일의 경로를 확인하세요. 보존 기록은 지금 열 수 있습니다."
         };
         div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(label("output-step-preview-snapshot", format!("검토한 봉인 원본 {id}")))
