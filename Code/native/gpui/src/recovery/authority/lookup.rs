@@ -35,10 +35,18 @@ fn lookup_error(error: tracewave_core::Error) -> String
         }
         tracewave_core::Error::Integrity(_) =>
         {
-            format!("{message} 요청을 다시 보내기 전에 보존 사본과 대조하세요.")
+            format!("{message} 요청을 다시 보내지 말고 보존 사본과 대조하세요.")
         }
         _ => message,
     }
+}
+
+/// @brief 불일치가 확인되면 원본 대조를 안내하며 같은 요청의 재전송을 권하지 않는다.
+#[test]
+fn damaged_receipt_directs_the_user_to_the_preserved_copy()
+{
+    let message = lookup_error(tracewave_core::Error::Integrity("첨부 파일이 다릅니다."));
+    assert!(message.contains("요청을 다시 보내지 말고 보존 사본과 대조"));
 }
 
 impl Studio
@@ -69,15 +77,22 @@ impl Studio
         let query = cx.new(|cx| Note::new("edit-authority-command", "명령·작업·발행·첨부·연구·PCB 전송·RF 캠페인 ID", cx).with_tab_index(7));
         let epoch = cx.new(|cx| Note::new("edit-authority-epoch", "요청 키 발급 구간 UUID", cx).with_tab_index(7));
         let key = cx.new(|cx| Note::new("edit-authority-key", "보낸 요청 키", cx).with_tab_index(8));
-        let observers = [&query, &epoch, &key].into_iter().map(|note| cx.observe(note, |studio, _, cx|
+        let observers = [&query, &epoch, &key].into_iter().map(|note|
         {
-            if let Some(view) = &mut studio.authority
-                && view.submitted.is_some() && view.submitted != view.input(cx)
+            let mut previous = Some(String::new());
+            cx.observe(note, move |studio, changed, cx|
             {
-                view.invalidate();
-                cx.notify();
-            }
-        })).collect();
+                if let Some(view) = &mut studio.authority
+                    && view.controls.observe_input(&mut previous, changed.read(cx).committed_value())
+                {
+                    if view.submitted.is_some() && view.submitted != view.input(cx)
+                    {
+                        view.invalidate();
+                    }
+                    cx.notify();
+                }
+            })
+        }).collect();
         query.read(cx).focus.clone().focus(window, cx);
         self.authority = Some(EditAuthority
         {
@@ -160,6 +175,7 @@ impl Studio
         };
         let source = view.project.source.clone();
         let token = Uuid::new_v4();
+        view.controls.renew_read();
         view.pending = Some(token);
         view.scroll.set_offset(Default::default());
         view.submitted = Some(input.clone());
@@ -172,6 +188,7 @@ impl Studio
                 if let Some(view) = studio.authority.as_mut()
                     .filter(|view| view.pending == Some(token))
                 {
+                    view.controls.renew_read();
                     view.pending = None;
                     if view.submitted == view.input(cx)
                     {

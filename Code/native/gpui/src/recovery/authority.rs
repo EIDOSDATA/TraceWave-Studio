@@ -169,7 +169,8 @@ impl EditAuthority
             escape.to_owned()
         };
         let back = control("edit-authority-back", back, 11);
-        let read = crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
+        let read = crate::workspace::control_frame_base(controls.read_id(), "상태 다시 확인", 9)
+            .accessibility_id("edit-authority-read")
             .child("상태 다시 확인").track_focus(&self.read)
             .bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
             .hover(|style| style.bg(rgb(0x1157b3))).focus(|style| style.bg(rgb(0x10488f)));
