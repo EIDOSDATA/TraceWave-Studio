@@ -33,7 +33,7 @@ impl Stored
             format!("{}~{end}번 · 총 {count}개", offset + 1)
         };
         let heading = status("matching-result-page", text.clone()).role(Role::Group)
-            .aria_label(format!("결합 표본 {text}")).border_1().border_color(rgb(0xd5deea)).p_2()
+            .aria_label(format!("결합 표본 {text}")).border_1().border_color(rgb(0xd5deea)).p_1()
             .focus(|style| style.border_color(rgb(0x1464ce)))
             .on_key_down(cx.listener(move |workspace, event: &gpui::KeyDownEvent, window, cx|
             {
@@ -87,10 +87,11 @@ impl Stored
                 }
             }
         });
-        div().flex().flex_col().gap_2()
+        let range = div().flex().flex_wrap().gap_1().items_center()
             .child(focus.page.track_section(heading))
             .when(count > PAGE_SIZE, |panel| panel.child(status("matching-result-shortcuts",
-                "표본 범위에서 좌우 방향키, Home, End로 이동".to_owned())))
+                "표본 범위에서 좌우 방향키, Home, End로 이동".to_owned()).text_xs()));
+        div().flex().flex_col().gap_1().child(range)
             .child(navigation.child(focus.input.track(input)))
     }
 }

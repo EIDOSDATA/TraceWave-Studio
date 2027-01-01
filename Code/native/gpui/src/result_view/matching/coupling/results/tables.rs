@@ -17,7 +17,7 @@ fn magnitude(sample: &Value, kind: &str) -> Option<f64>
 impl Stored
 {
     /// @brief 실제 화면에 표시한 쪽과 같은 주파수 축, 원문 종류, 표본 수를 알려 준다.
-    pub(super) fn chart(&self, focus: &FocusHandle) -> Div
+    pub(super) fn chart(&self, focus: &FocusTarget, viewport: gpui::Pixels) -> Div
     {
         let kind = show(&self.basis["source_kind"]);
         let samples = array(&self.result.page["samples"]);
@@ -42,7 +42,7 @@ impl Stored
         div().min_w_0().flex().flex_col().gap_1()
             .child(status("matching-result-plot-scope", scope.to_owned()))
             .child(magnitude_plot(&points, "dB", labels,
-                ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus)))
+                ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some((focus, viewport))))
     }
 
     /// @brief 복소 표와 전력 표의 주파수를 중복 표기해 같은 행을 독립적으로 식별한다.
@@ -67,10 +67,10 @@ impl Stored
                 div().id(format!("matching-power-heading-{column}")).role(Role::ColumnHeader)
                     .aria_column_index(column).aria_label(title).child(title)
             }));
-        div().w_full().min_w_0().flex().flex_col().gap_2()
+        div().w_full().min_w_0().flex().flex_col().gap_1()
             .child(table_with_spans("matching-coupled-samples", "원래 부하와 결합 복소값",
                 &["주파수", kind, "결합 S11", "상태"], &[2, 4, 4, 2], complex))
-            .child(section_title("전력 수지 · 단위 입사 전력"))
+            .child(status("matching-budget-title", "전력 수지 · 단위 입사 전력".to_owned()).text_sm())
             .child(div().id("matching-power-samples").accessibility_id("matching-power-samples").role(Role::Table)
                 .aria_label("표본별 기준 임피던스와 전력 수지").aria_row_count(samples.len() + 1).aria_column_count(6)
                 .text_size(px(12.)).border_1().border_color(rgb(0xd5deea)).child(header).children(power))
@@ -78,10 +78,9 @@ impl Stored
 }
 
 /// @brief 복소값은 기록됐지만 전력 수지가 미평가인 표본을 원문 미기록과 구분한다.
-fn power_row(index: usize, sample: &Value, diagnostic: &Value) -> gpui::Stateful<Div>
+fn power_state(sample: &Value, budget: &Value) -> &'static str
 {
-    let budget = &diagnostic["power_budget"];
-    let state = if sample["status"] != "valid"
+    if sample["status"] != "valid"
     {
         sample_state(&sample["status"])
     }
@@ -92,7 +91,14 @@ fn power_row(index: usize, sample: &Value, diagnostic: &Value) -> gpui::Stateful
     else
     {
         "미평가"
-    };
+    }
+}
+
+/// @brief 복소 표와 같은 순번의 주파수와 전력 항목을 한 행에 놓는다.
+fn power_row(index: usize, sample: &Value, diagnostic: &Value) -> gpui::Stateful<Div>
+{
+    let budget = &diagnostic["power_budget"];
+    let state = power_state(sample, budget);
     let items = [
         (format!("matching-power-frequency-{index}"), hz(&sample["frequency_hz"])),
         (format!("matching-sample-impedance-{index}"), impedance(&sample["z0_ohm"][0])),
@@ -115,6 +121,20 @@ fn power_row(index: usize, sample: &Value, diagnostic: &Value) -> gpui::Stateful
 mod tests
 {
     use super::*;
+
+    /// @brief 전력 진단이 없으면 복소 원문이 기록돼도 평가로 표시하지 않는다.
+    #[test]
+    fn complex_values_do_not_imply_a_valid_power_budget()
+    {
+        let valid = json!({"status":"valid"});
+        assert_eq!(power_state(&valid, &valid), "평가");
+        assert_eq!(power_state(&valid, &Value::Null), "미평가");
+        assert_eq!(power_state(&valid, &json!({"status":"active_or_unresolved"})), "미평가");
+        for (status, label) in [("missing", "미기록"), ("singular", "특이값"), ("ill_conditioned", "조건 불량")]
+        {
+            assert_eq!(power_state(&json!({"status":status}), &valid), label);
+        }
+    }
 
     /// @brief Z의 dB 수치와 계산 불가 표본은 S11의 유효 곡선으로 표시하지 않는다.
     #[test]

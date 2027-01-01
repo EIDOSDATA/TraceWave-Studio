@@ -159,7 +159,7 @@ impl ResultView
             measurement: MeasurementView::new(window, cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::new(scroll, window, cx),
-            matching: MatchingView::new(window, cx),
+            matching: MatchingView::new(scroll, window, cx),
             transform: TransformView::new(cx),
             source_list: SourceList::new(window, cx),
             empty: empty::EmptyView::new(window, cx),

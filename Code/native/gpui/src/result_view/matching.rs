@@ -25,6 +25,7 @@ enum Page
 
 pub(super) struct MatchingView
 {
+    viewport: gpui::ScrollHandle,
     library: Value,
     selected: Value,
     draft: Option<Draft>,
@@ -44,10 +45,11 @@ pub(super) struct MatchingView
 
 impl MatchingView
 {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &gpui::ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
+            viewport: scroll.clone(),
             library: Value::Null,
             selected: Value::Null,
             draft: None,
@@ -250,6 +252,12 @@ impl MatchingView
                 if page == Page::Result && !view.matching.has_draft()
                 {
                     return view.matching.reopen_outcome(project);
+                }
+                if page == Page::Load
+                {
+                    // 결과 오류가 탭 위에서 입력 확인 영역으로 옮겨지면 탭의 위치도 달라진다.
+                    view.matching.load_focus.reveal_after_layout(&view.matching.viewport);
+                    return Some(view.matching.load_focus.handle());
                 }
                 None
             });

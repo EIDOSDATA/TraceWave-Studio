@@ -585,10 +585,16 @@ pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
 /// @brief 선택 동작을 제공하지 않는 궤적은 기존 범례와 초점을 유지한다.
 pub(super) fn magnitude_plot(
     points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
-    ids: [&'static str; 3], focus: Option<&FocusHandle>,
+    ids: [&'static str; 3], target: Option<(&FocusTarget, Pixels)>,
 ) -> Div
 {
-    plot_series(points, unit, names, ids, focus, None, px(205.))
+    let Some((focus, viewport)) = target else
+    {
+        return plot_series(points, unit, names, ids, None, None, px(205.));
+    };
+    // 현재 쪽의 범례와 축을 함께 읽고, 화면이 좁으면 본문 높이에 맞춰 그래프를 줄인다.
+    let plot = plot_series(points, unit, names, ids, Some(&focus.handle()), None, comparison_height(viewport));
+    focus.track_input_section(plot)
 }
 
 /// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.

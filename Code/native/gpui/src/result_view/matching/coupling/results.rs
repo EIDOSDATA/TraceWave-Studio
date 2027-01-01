@@ -15,8 +15,9 @@ pub(super) use reading::open_stored;
 /// @brief 차트와 표본 이동 뒤 도크에 가린 진입 위치를 화면 안으로 되돌린다.
 pub(in crate::result_view::matching) struct Anchors
 {
+    choices: [FocusTarget; 32],
     summary: FocusTarget,
-    chart: FocusHandle,
+    chart: FocusTarget,
     page: FocusTarget,
     moves: [FocusTarget; 4],
     input: FocusTarget,
@@ -28,8 +29,10 @@ impl Anchors
     {
         Self
         {
+            // 자료 목록은 최대 32개이며 모든 결과 단추 뒤에 요약(80)과 차트(81)가 온다.
+            choices: std::array::from_fn(|i| FocusTarget::new(46 + i as isize, window, cx)),
             summary: FocusTarget::new(80, window, cx),
-            chart: cx.focus_handle().tab_index(81).tab_stop(true),
+            chart: FocusTarget::new(81, window, cx),
             page: FocusTarget::new(82, window, cx),
             moves: std::array::from_fn(|i| FocusTarget::new(83 + i as isize, window, cx)),
             input: FocusTarget::new(87, window, cx),
@@ -39,6 +42,17 @@ impl Anchors
 
 impl View
 {
+    /// @brief 같은 회로와 목록으로 돌아와도 이전 단추의 요청은 새 선택으로 처리하지 않는다.
+    fn take_choice(&mut self, page: Page, generation: Uuid) -> bool
+    {
+        if page != Page::Result || self.input_request() != generation || self.has_draft()
+        {
+            return false;
+        }
+        self.renew_input();
+        true
+    }
+
     /// @brief 화면을 다시 열 때 조회 개정이 달라졌으면 기존 결과의 초점과 조건을 이어 쓰지 않는다.
     pub(in crate::result_view::matching) fn follow_result_revision(&mut self, revision: &Value)
     {
@@ -46,6 +60,29 @@ impl View
         {
             self.clear_result();
         }
+    }
+}
+
+#[cfg(test)]
+mod choice_tests
+{
+    use super::{Page, View};
+
+    /// @brief 다른 단계에서 늦게 도착한 요청과 같은 결과 단추의 두 번째 실행을 모두 막는다.
+    #[test]
+    fn result_choices_expire_when_used_or_leaving_the_page()
+    {
+        let mut view = View::default();
+        view.renew_input();
+        let first = view.input_request();
+        assert!(!view.take_choice(Page::Load, first));
+        assert!(view.take_choice(Page::Result, first));
+        assert!(!view.take_choice(Page::Result, first));
+        let second = view.input_request();
+        view.renew_input();
+        assert!(!view.take_choice(Page::Result, second));
+        let fresh = view.input_request();
+        assert!(view.take_choice(Page::Result, fresh));
     }
 }
 
@@ -95,19 +132,32 @@ impl MatchingView
             .filter(|row| self.selected.is_string() && row["circuit_id"] == self.selected);
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("저장된 결합 결과"));
         let has_choices = outcomes.clone().next().is_some();
+        let generation = self.coupling.input_request();
         let choices = outcomes.enumerate().map(|(index, entry)|
         {
             let selected = self.coupling.stored.as_ref().is_some_and(|stored| stored.result.entry["id"] == entry["id"]);
             let entry = entry.clone();
-            let button = source_button(format!("matching-result-{index}"), show(&entry["name"]).to_owned(), 28 + index, selected);
-            command(button, cx, move |view, project|
+            let button = source_button(format!("matching-result-{index}"), show(&entry["name"]).to_owned(), 21 + index, selected);
+            let button = command(button, cx, move |view, project|
             {
+                if view.tab != Tab::Matching || !view.matching.coupling.take_choice(view.matching.page, generation)
+                {
+                    return None;
+                }
                 view.matching.open(project);
                 open_stored(&mut view.matching, project, &entry);
                 Some(view.matching.outcome_target())
-            })
+            });
+            if let Some(target) = self.outcome_focus.choices.get(index)
+            {
+                target.track(button)
+            }
+            else
+            {
+                div().child(button)
+            }
         });
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(choices));
+        panel = panel.child(div().id(format!("matching-result-choices-{generation}")).flex().flex_wrap().gap_2().children(choices));
         let Some(stored) = &self.coupling.stored else
         {
             if has_choices && self.notice.as_ref().is_some_and(|(_, failed)| *failed)
@@ -131,12 +181,12 @@ impl MatchingView
         let summary = div().id("matching-result-overview").accessibility_id("matching-result-overview")
             .role(Role::Group).aria_label(source.clone()).p_2().border_1().border_color(rgb(0xd5deea))
             .focus(|style| style.border_color(rgb(0x1464ce))).bg(rgb(0xf4f7fb))
-            .child(status("matching-result-source", source));
-        panel.child(self.outcome_focus.summary.track_section(summary))
-            .child(stored.chart(&self.outcome_focus.chart))
+            .child(status("matching-result-source", source))
             .child(status("matching-result-limits",
                 "고정 부하의 이상 RLC 응답입니다. 방사 효율, 실제 부품 손실과 공차는 평가하지 않습니다.".to_owned())
-                .p_2().bg(rgb(0xfff7e6)).text_color(rgb(0x874800)))
+                .text_xs().p_1().bg(rgb(0xfff7e6)).text_color(rgb(0x874800)));
+        panel.gap_1().child(self.outcome_focus.summary.track_section(summary))
+            .child(stored.chart(&self.outcome_focus.chart, self.viewport.bounds().size.height))
             .child(stored.navigation(&self.outcome_focus, cx))
             .child(stored.tables())
     }
