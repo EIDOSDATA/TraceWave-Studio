@@ -33,8 +33,7 @@ impl NewProject
                 .child(crate::workspace::section_title("새 프로젝트"))
                 .when(!self.publishing, |title|
                 {
-                    title.child(control("new-project-close", "닫기", 13)
-                        .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
+                    title.child(dialog_control("new-project-close", "닫기", 13)
                         .on_click(cx.listener(|studio, _, window, cx| studio.cancel_new_project(window, cx))))
                 }));
         if self.publishing
@@ -58,8 +57,7 @@ impl NewProject
             .child(div().flex_none().child(self.name.clone()))
             .child(div().flex_none().flex().flex_wrap().items_center().gap_2()
                 .child(label("new-project-parent", parent).flex_1().min_w(px(186.)))
-                .child(control("new-project-choose-parent", "폴더 선택", 6).track_focus(&self.folder_button)
-                    .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
+                .child(dialog_control("new-project-choose-parent", "폴더 선택", 6).track_focus(&self.folder_button)
                     .on_click(cx.listener(Studio::choose_project))))
             .child(self.folder_target.track(&self.scroll, folder).flex_none())
             .child(self.units(cx))
@@ -129,8 +127,7 @@ impl NewProject
             .border_t_1().border_color(rgb(EDGE))
             .child(label("new-project-summary", format!("빈 설계 · 표시 단위 {}", unit_caption(self.length_unit).0))
                 .flex_1().min_w(px(150.)))
-            .child(control("cancel-new-project", "취소", 11)
-                .border_color(rgb(0x647b92)).focus(|style| style.border_color(rgb(0x0b2545)).underline())
+            .child(dialog_control("cancel-new-project", "취소", 11)
                 .on_click(cx.listener(|studio, _, window, cx| studio.cancel_new_project(window, cx))))
             .child(control_frame_base("create-new-project", "프로젝트 만들기", 12)
                 .bg(rgb(BLUE)).text_color(rgb(0xffffff)).border_2().border_color(rgb(BLUE))

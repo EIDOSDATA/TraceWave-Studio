@@ -1506,6 +1506,13 @@ pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -
     named_control(id, title, tab_index)
 }
 
+/// @brief 새 프로젝트와 복구 대화상자에서 버튼의 경계를 진하게 표시하고 초점을 밑줄로도 구분한다.
+pub(crate) fn dialog_control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
+{
+    control(id, title, tab_index).border_color(rgb(0x647b92))
+        .focus(|style| style.border_color(rgb(0x0b2545)).underline())
+}
+
 /// @brief 현재 위치를 이름과 배경으로 알리고 Windows의 버튼 실행 동작을 유지한다.
 /// @details 선택 가능 속성을 버튼에 붙이면 AccessKit이 실행 동작을 노출하지 않는다.
 fn navigation_control(id: impl Into<gpui::SharedString>, title: &str, order: isize, current: bool)

@@ -23,13 +23,50 @@ enum RecoveryCopy
     Saved,
 }
 
+/// @brief 검토 대상이 바뀔 때 이전 화면의 지연 요청과 스크롤 위치를 함께 만료한다.
+struct ReviewSession
+{
+    id: Uuid,
+    scroll: gpui::ScrollHandle,
+    report: Option<(PathBuf, DesktopRecoveryPreview)>,
+    retry_path: Option<PathBuf>,
+}
+
+impl ReviewSession
+{
+    /// @brief 새 본문은 항상 처음부터 읽고 이전 검토의 초점 요청을 받지 않는다.
+    fn new() -> Self
+    {
+        Self { id: Uuid::new_v4(), scroll: gpui::ScrollHandle::new(), report: None, retry_path: None }
+    }
+
+    /// @brief ZIP 복원이 끝났으면 비교에 실패해도 이미 만든 폴더만 다시 읽는다.
+    fn compare_restored(&mut self, path: PathBuf, preview: tracewave_core::Result<DesktopRecoveryPreview>)
+        -> tracewave_core::Result<()>
+    {
+        *self = Self::new();
+        match preview
+        {
+            Ok(report) =>
+            {
+                self.report = Some((path, report));
+                Ok(())
+            }
+            Err(error) =>
+            {
+                self.retry_path = Some(path);
+                Err(error)
+            }
+        }
+    }
+}
+
 pub(super) struct RecoveryView
 {
-    session: Uuid,
+    session: ReviewSession,
     pick: FocusHandle,
     refresh: FocusHandle,
     comparison: FocusHandle,
-    scroll: gpui::ScrollHandle,
     original: FocusHandle,
     saved_copy: FocusHandle,
     copy: FocusHandle,
@@ -38,37 +75,34 @@ pub(super) struct RecoveryView
     archive: ArchiveRecovery,
     loading: bool,
     publishing: bool,
-    report: Option<(PathBuf, DesktopRecoveryPreview)>,
-    retry_path: Option<PathBuf>,
 }
 
 impl RecoveryView
 {
     fn new(cx: &mut Context<Studio>) -> Self
     {
-        Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
+        Self { session: ReviewSession::new(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
             refresh: cx.focus_handle().tab_index(10).tab_stop(true),
             authority_focus: cx.focus_handle().tab_index(11).tab_stop(true),
             comparison: cx.focus_handle().tab_index(12).tab_stop(true),
-            scroll: gpui::ScrollHandle::new(),
             original: cx.focus_handle().tab_index(13).tab_stop(true),
             saved_copy: cx.focus_handle().tab_index(13).tab_stop(true),
             copy: cx.focus_handle().tab_index(14).tab_stop(true), picking_target: None,
-            archive: ArchiveRecovery::new(cx), loading: false, publishing: false, report: None, retry_path: None }
+            archive: ArchiveRecovery::new(cx), loading: false, publishing: false }
     }
 
     /// @brief 검증되지 않은 비교와 게시 명령을 함께 지우고 같은 폴더를 다시 읽을 경로만 보존한다.
     fn discard_comparison(&mut self, window: &mut Window, cx: &mut Context<Studio>)
     {
-        self.retry_path = self.report.take().map(|(path, _)| path);
-        self.scroll.set_offset(Default::default());
+        self.session.retry_path = self.session.report.take().map(|(path, _)| path);
+        self.session.scroll.set_offset(Default::default());
         self.refresh.focus(window, cx);
     }
 
     /// @brief 보존 ZIP을 선택하면 이전 프로젝트의 다시 읽기 경로도 사라진다.
     fn review_path(&self) -> Option<&PathBuf>
     {
-        self.report.as_ref().map(|(path, _)| path).or(self.retry_path.as_ref())
+        self.session.report.as_ref().map(|(path, _)| path).or(self.session.retry_path.as_ref())
     }
 
     pub(super) fn picks_archive(&self) -> bool
@@ -177,15 +211,12 @@ impl Studio
         {
             return;
         }
-        recovery.scroll.set_offset(Default::default());
         recovery.loading = true;
-        recovery.report = None;
-        recovery.retry_path = None;
-        recovery.session = Uuid::new_v4();
+        recovery.session = ReviewSession::new();
         self.authority = None;
         recovery.archive.clear();
         self.error = None;
-        let session = recovery.session;
+        let session = recovery.session.id;
         cx.spawn_in(window, async move |entity, cx|
         {
             let (path, result) = cx.background_executor().spawn(async move
@@ -197,7 +228,7 @@ impl Studio
             {
                 let _ = entity.update(cx, |studio, cx|
                 {
-                    let Some(recovery) = studio.recovery.as_mut().filter(|view| view.session == session) else
+                    let Some(recovery) = studio.recovery.as_mut().filter(|view| view.session.id == session) else
                     {
                         return;
                     };
@@ -206,14 +237,14 @@ impl Studio
                     {
                         Ok(report) =>
                         {
-                            recovery.report = Some((path, report));
+                            recovery.session.report = Some((path, report));
                             let focus = if refresh { &recovery.refresh } else { &recovery.pick };
                             focus.focus(window, cx);
                         }
                         Err(error) =>
                         {
                             studio.error = Some(format!("저장본을 확인할 수 없습니다. {error}"));
-                            recovery.retry_path = Some(path);
+                            recovery.session.retry_path = Some(path);
                             recovery.refresh.focus(window, cx);
                         }
                     }
@@ -235,7 +266,7 @@ impl Studio
         {
             return;
         };
-        let Some((path, report)) = &view.report else
+        let Some((path, report)) = &view.session.report else
         {
             return;
         };
@@ -279,7 +310,7 @@ impl Studio
         {
             return;
         };
-        let Some((source, report)) = recovery.report.clone() else
+        let Some((source, report)) = recovery.session.report.clone() else
         {
             return;
         };
@@ -342,13 +373,13 @@ impl Studio
                 if let Some(recovery) = &mut self.recovery
                 {
                     recovery.publishing = false;
-                    recovery.session = Uuid::new_v4();
-                    if let (Some(current), Some((_, report))) = (rechecked, &mut recovery.report)
+                    recovery.session.id = Uuid::new_v4();
+                    if let (Some(current), Some((_, report))) = (rechecked, &mut recovery.session.report)
                     {
                         *report = current;
                         focus.focus(window, cx);
                     }
-                    else if recovery.report.is_some()
+                    else if recovery.session.report.is_some()
                     {
                         recovery.discard_comparison(window, cx);
                     }

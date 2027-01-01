@@ -3,6 +3,7 @@
 use super::*;
 use super::comparison::Choice;
 use gpui::KeyDownEvent;
+use crate::workspace::dialog_control;
 
 impl RecoveryView
 {
@@ -13,7 +14,7 @@ impl RecoveryView
             .child(section_title("복구 후보 검토"))
             .when(!self.publishing, |bar|
             {
-                bar.child(control("recovery-close", "닫기", 16)
+                bar.child(dialog_control("recovery-close", "닫기", 16)
                     .on_click(cx.listener(|studio, _, window, cx| studio.close_recovery(window, cx))))
             });
         let panel = div().min_h_0().w_full().max_w(px(1024.)).flex_1().max_h(px(704.)).flex().flex_col()
@@ -41,7 +42,7 @@ impl RecoveryView
                 .child(self.actions(cx))
         };
         div().min_h_0().w_full().flex_1().flex().flex_col().items_center().justify_center()
-            .child(div().id(format!("recovery-dialog-{}", self.session)).accessibility_id("recovery-dialog").role(Role::Dialog)
+            .child(div().id(format!("recovery-dialog-{}", self.session.id)).accessibility_id("recovery-dialog").role(Role::Dialog)
                 .aria_label("저장본과 복구 후보 검토").min_h_0().w_full().flex_1().flex().flex_col().items_center()
                 .justify_center().on_key_down(cx.listener(Studio::recovery_key)).child(content))
     }
@@ -50,17 +51,17 @@ impl RecoveryView
     fn tools(&self, cx: &mut Context<Studio>) -> Div
     {
         let actions = div().flex().flex_wrap().flex_none().gap_2().p_2()
-            .child(control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
+            .child(dialog_control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
                 .on_click(cx.listener(Studio::choose_project)));
-        self.archive.controls(actions, self.session, cx)
+        self.archive.controls(actions, self.session.id, cx)
             .when(self.review_path().is_some(), |actions|
             {
-                actions.child(control("recovery-refresh", "다시 읽기", 10).track_focus(&self.refresh)
+                actions.child(dialog_control("recovery-refresh", "다시 읽기", 10).track_focus(&self.refresh)
                     .on_click(cx.listener(Studio::refresh_recovery)))
             })
-            .when(self.report.is_some(), |actions|
+            .when(self.session.report.is_some(), |actions|
             {
-                actions.child(control("recovery-edit-authority", "편집·작업·발행 영수증 확인", 11)
+                actions.child(dialog_control("recovery-edit-authority", "편집·작업·발행 영수증 확인", 11)
                         .track_focus(&self.authority_focus)
                         .on_click(cx.listener(|studio, _, window, cx| studio.open_edit_authority(window, cx))))
             })
@@ -73,11 +74,11 @@ impl RecoveryView
         {
             report
         }
-        else if let Some((path, report)) = &self.report
+        else if let Some((path, report)) = &self.session.report
         {
             comparison::render(path, report)
         }
-        else if let Some(path) = &self.retry_path
+        else if let Some(path) = &self.session.retry_path
         {
             div().flex().flex_col().gap_2()
                 .child(status("비교를 중단했습니다. 원본을 확인한 뒤 ‘다시 읽기’를 누르세요."))
@@ -97,13 +98,13 @@ impl RecoveryView
                 .aria_label("저장 상태 검토 · Page Up과 Page Down으로 이동")
                 .min_h_0().flex_1().w_full().border_1().border_color(rgb(0xffffff)).p_1()
                 .track_focus(&self.comparison).focus(|style| style.border_color(rgb(0x1464ce)))
-                .overflow_y_scroll().track_scroll(&self.scroll).child(content))
+                .overflow_y_scroll().track_scroll(&self.session.scroll).child(content))
     }
 
     /// @brief 검증된 후보만 복구 대상으로 제시하고 기존 원본의 보존 범위를 함께 알린다.
     fn actions(&self, cx: &mut Context<Studio>) -> Div
     {
-        let choice = self.report.as_ref().map_or(Choice::Inspect, |(_, report)| Choice::from_report(report));
+        let choice = self.session.report.as_ref().map_or(Choice::Inspect, |(_, report)| Choice::from_report(report));
         let caption = match choice
         {
             Choice::Both => "미저장 후보의 내용을 확인하세요. 원래 저장본을 유지하고 새 사본을 엽니다.",
@@ -112,16 +113,16 @@ impl RecoveryView
             Choice::Inspect => "검토 중에는 기존 프로젝트와 원본 파일을 변경하지 않습니다.",
         };
         let commands = div().flex().flex_wrap().gap_2().justify_end()
-            .child(control("recovery-cancel", "취소", 15)
+            .child(dialog_control("recovery-cancel", "취소", 15)
                 .on_click(cx.listener(|studio, _, window, cx| studio.close_recovery(window, cx))))
             .when(choice == Choice::Original, |bar|
             {
-                bar.child(control("recovery-open-original", "원본 열기", 13).track_focus(&self.original)
+                bar.child(dialog_control("recovery-open-original", "원본 열기", 13).track_focus(&self.original)
                     .on_click(cx.listener(Studio::open_recovery_original)))
             })
             .when(matches!(choice, Choice::SavedOnly | Choice::Both), |bar|
             {
-                bar.child(control("recovery-copy-saved", "정상 저장본 사본 열기", 13).track_focus(&self.saved_copy)
+                bar.child(dialog_control("recovery-copy-saved", "정상 저장본 사본 열기", 13).track_focus(&self.saved_copy)
                     .on_click(cx.listener(|studio, event, window, cx|
                     {
                         studio.choose_recovery_destination(event, RecoveryCopy::Saved, window, cx);
@@ -129,7 +130,7 @@ impl RecoveryView
             })
             .when(choice == Choice::Both, |bar|
             {
-                bar.child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 14)
+                bar.child(dialog_control("recovery-copy-candidate", "복구 사본 만들어 열기", 14)
                     .track_focus(&self.copy).bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
                     .on_click(cx.listener(|studio, event, window, cx|
                     {
@@ -159,7 +160,7 @@ impl Studio
             cx.stop_propagation();
             return;
         }
-        if view.comparison.is_focused(window) && scroll_report(&view.scroll, key)
+        if view.comparison.is_focused(window) && scroll_report(&view.session.scroll, key)
         {
             cx.stop_propagation();
             cx.notify();

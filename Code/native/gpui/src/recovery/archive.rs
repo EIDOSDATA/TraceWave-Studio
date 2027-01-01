@@ -1,7 +1,7 @@
 //! @brief 검증한 ZIP과 새 복원 위치를 묶어 검토한 뒤 같은 바이트를 복원한다.
 
-use super::{Studio, display_path, label, section_title};
-use crate::workspace::control;
+use super::{ReviewSession, Studio, display_path, label, section_title};
+use crate::workspace::dialog_control;
 use gpui::{ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -104,13 +104,13 @@ impl ArchiveRecovery
 
     pub(super) fn controls(&self, actions: Div, session: Uuid, cx: &mut Context<Studio>) -> Div
     {
-        actions.child(control("recovery-archive-file", "보존 ZIP 선택", 7).track_focus(&self.file_focus)
+        actions.child(dialog_control("recovery-archive-file", "보존 ZIP 선택", 7).track_focus(&self.file_focus)
             .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::File, window, cx))))
             .when(self.report.is_some(), |actions| actions.child(
-                control("recovery-archive-parent", "복원 위치 선택", 8).track_focus(&self.parent_focus)
+                dialog_control("recovery-archive-parent", "복원 위치 선택", 8).track_focus(&self.parent_focus)
                     .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::Parent, window, cx)))))
             .when(self.report.as_ref().is_some_and(|review| review.target.is_some()), |actions| actions.child(
-                control("recovery-archive-restore", "검토한 ZIP 복원", 9).track_focus(&self.restore_focus)
+                dialog_control("recovery-archive-restore", "검토한 ZIP 복원", 9).track_focus(&self.restore_focus)
                     .on_click(cx.listener(move |studio, _, window, cx|
                     {
                         studio.restore_reviewed_archive(session, window, cx);
@@ -199,13 +199,10 @@ impl Studio
         };
         let mut previous = view.archive.report.take();
         // 파일이나 목적지를 새로 검토하면 이전 승인 단추와 초점 요청을 만료시킨다.
-        view.session = Uuid::new_v4();
-        let session = view.session;
+        view.session = ReviewSession::new();
+        let session = view.session.id;
         let focus = focus.clone();
-        view.scroll.set_offset(Default::default());
         view.loading = true;
-        view.report = None;
-        view.retry_path = None;
         cx.spawn_in(window, async move |entity, cx| {
             let (report, error) = cx.background_executor().spawn(async move {
                 match pick
@@ -229,7 +226,7 @@ impl Studio
             }).await;
             let _ = cx.update(|window, cx| {
                 let _ = entity.update(cx, |studio, cx| {
-                    let Some(view) = studio.recovery.as_mut().filter(|view| view.session == session) else
+                    let Some(view) = studio.recovery.as_mut().filter(|view| view.session.id == session) else
                     {
                         return;
                     };
@@ -251,7 +248,7 @@ impl Studio
         {
             return;
         }
-        let Some(view) = self.recovery.as_mut().filter(|view| view.session == session && !view.loading && !view.publishing) else
+        let Some(view) = self.recovery.as_mut().filter(|view| view.session.id == session && !view.loading && !view.publishing) else
         {
             return;
         };
@@ -271,7 +268,7 @@ impl Studio
             let result = cx.background_executor().spawn(async move {
                 let summary = restore_project_archive(&archive, &path, &hash)?;
                 let preview = (summary["revision_id"] != summary["saved_revision"])
-                    .then(|| DesktopRecoveryPreview::read(&path)).transpose()?;
+                    .then(|| DesktopRecoveryPreview::read(&path));
                 Ok((path, preview))
             }).await;
             let _ = cx.update(|window, cx| {
@@ -284,8 +281,15 @@ impl Studio
                             {
                                 view.publishing = false;
                                 view.archive.clear();
-                                view.report = Some((path, preview));
-                                view.pick.focus(window, cx);
+                                if let Err(error) = view.session.compare_restored(path, preview)
+                                {
+                                    studio.error = Some(format!("ZIP을 복원했지만 저장본을 확인할 수 없습니다. {error}"));
+                                    view.refresh.focus(window, cx);
+                                }
+                                else
+                                {
+                                    view.pick.focus(window, cx);
+                                }
                                 cx.notify();
                             }
                         }

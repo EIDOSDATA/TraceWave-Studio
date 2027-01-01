@@ -4,7 +4,7 @@ use gpui::{ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollHandle, Wi
 use std::path::PathBuf;
 use tracewave_core::{LengthDisplayUnit, Project};
 
-use crate::{Studio, note::Note, workspace::{control, label, named_control}};
+use crate::{Studio, note::Note, workspace::{dialog_control, label, named_control}};
 
 mod layout;
 mod location;

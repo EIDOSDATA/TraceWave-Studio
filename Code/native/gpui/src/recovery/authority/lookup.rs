@@ -50,7 +50,7 @@ impl Studio
         {
             return;
         };
-        if let Some((path, preview)) = &recovery.report
+        if let Some((path, preview)) = &recovery.session.report
         {
             let project = ReceiptProject
             {
