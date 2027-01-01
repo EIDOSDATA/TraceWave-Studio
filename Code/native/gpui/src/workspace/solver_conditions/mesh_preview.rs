@@ -2,6 +2,8 @@
 
 use super::{AXES, Section, Workspace, label, named_control, rows, section_title, shown, text};
 use crate::result_view::table_with_spans;
+use crate::workspace::scroll_focus;
+use gpui::{FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window};
 use gpui::{AccessibleAction, Bounds, Context, Div, Role, canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
 use uuid::Uuid;
@@ -11,6 +13,26 @@ mod interval;
 mod local_mesh;
 
 use interval::Selection;
+
+/// @brief 세 축의 초점이 이동하면 같은 계산의 개정·격자 수량·식별값과 선택 단추를 함께 보여 준다.
+pub(super) struct AxisNavigation
+{
+    handles: [FocusHandle; AXES.len()],
+    anchor: ScrollAnchor,
+    _scroll: [Subscription; AXES.len()],
+}
+
+impl AxisNavigation
+{
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let handles: [FocusHandle; AXES.len()] = std::array::from_fn(|index|
+            cx.focus_handle().tab_index(56 + index as isize).tab_stop(true));
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let watchers = handles.each_ref().map(|handle| scroll_focus(handle, &anchor, window, cx));
+        Self { handles, anchor, _scroll: watchers }
+    }
+}
 
 pub(super) enum MeshPreview
 {
@@ -32,6 +54,11 @@ impl MeshPreview
 {
     pub(super) fn render(&self, section: Section, cx: &mut Context<Workspace>) -> Div
     {
+        self.render_with_axes(section, None, cx)
+    }
+
+    pub(super) fn render_with_axes(&self, section: Section, axes: Option<&AxisNavigation>, cx: &mut Context<Workspace>) -> Div
+    {
         let heading = if section == Section::Output { "기록 조건 상세 검토" } else { "계산 격자 미리보기" };
         let pane = div().w_full().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title(heading));
@@ -47,7 +74,7 @@ impl MeshPreview
                     .when(report["field_recording"].is_object(), |pane| pane.child(super::field_recording::calculated(&report["field_recording"])))
                     .when(report["radiation_recording"].is_object(), |pane| pane.child(super::radiation_recording::calculated(&report["radiation_recording"]))),
             Self::Ready { request, report, axis, interval, gap, rule, .. } if report["mesh"].is_object() =>
-                pane.child(mesh_detail(*request, report, *axis, interval.as_ref(), *gap, *rule, cx)),
+                pane.child(mesh_detail(*request, report, *axis, interval.as_ref(), *gap, *rule, axes, cx)),
             Self::Ready { report, .. } =>
             {
                 let title = if section == Section::Output { "기록 준비 차단" } else { "격자 계산 차단" };
@@ -103,7 +130,7 @@ fn grid_extent(mesh: &Value) -> Option<String>
 }
 
 fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&Selection>, gap: Option<usize>, rule: Option<usize>,
-    cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    axes: Option<&AxisNavigation>, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
 {
     let (key, axis_name) = AXES[active];
     let mesh = &report["mesh"];
@@ -140,21 +167,25 @@ fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&S
     {
         interval_panel
     };
-    div().id(format!("solver-mesh-detail-{request}")).flex().flex_col().gap_2()
+    let summary = div().id("solver-mesh-axis-summary").flex().flex_col().gap_1().min_w_0()
+        .when_some(axes, |panel, axes| panel.anchor_scroll(Some(axes.anchor.clone())))
         .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
         .when_some(grid_extent(mesh), |pane, summary| pane.child(label("solver-mesh-coordinate-summary", summary)
             .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x20344c))))
         .child(label("solver-mesh-estimate", format!("예상 격자점 {} · 예상 메모리 {}",
             shown(&report["estimated"]["estimated_grid_points"], "개"),
             shown(&report["estimated"]["estimated_memory_bytes"], "바이트"))))
+        .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
         .child(div().flex().flex_wrap().gap_2().children(AXES.iter().enumerate().map(|(index, (_, title))| {
             named_control(format!("solver-preview-axis-{index}"), format!("{title}축"), 56 + index as isize)
+                .when_some(axes, |button, axes| button.track_focus(&axes.handles[index]))
                 .aria_selected(active == index).when(active == index, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_axis(request, index, cx)))
-        })))
+        })));
+    div().id(format!("solver-mesh-detail-{request}")).flex().flex_col().gap_2()
+        .child(summary)
         .child(interval_panel)
         .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
-        .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
         .when(!rules.is_empty(), |pane| pane.child(local_mesh::render(request, rules, &report["model"]["included"], rule, cx)))
         .when(mesh["planar_clearances"].is_object(), |pane| pane.child(clearance::render(request, &mesh["planar_clearances"], gap, cx)))
 }

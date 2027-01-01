@@ -4,6 +4,7 @@ use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
 use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
 use super::departure::{AppliedInput, RejectedInput};
+use super::draft_actions::DraftActions;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window,
     div, prelude::*, px};
 use serde_json::Value;
@@ -42,6 +43,7 @@ pub(super) struct GridDraft
     source: Uuid,
     source_name: String,
     command: Uuid,
+    actions: DraftActions,
     inputs: [Entity<Note>; FIELDS.len()],
     initial: [String; FIELDS.len()],
     input_focus: [FocusTarget; FIELDS.len()],
@@ -73,7 +75,7 @@ impl GridDraft
         let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll, cx);
         let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, air, symmetry, boundary,
-            initial, input_focus, rejected: None, local, apply_focus })
+            actions: DraftActions::new(source), initial, input_focus, rejected: None, local, apply_focus })
     }
 
     /// @brief 입력 중인 문자를 확정하기 전에 편집 항목을 숨기거나 초안을 닫지 않는다.
@@ -145,26 +147,14 @@ impl GridDraft
                 "셀 수와 메모리는 저장 후 미리보기에서 추정합니다. 격자 설정만으로 수렴이나 RF 정확도를 판정할 수 없습니다.".to_owned())
                 .bg(gpui::rgb(0xfff6e6)).p_2())
             .on_key_down(cx.listener(Workspace::grid_draft_key));
-        let command = self.command;
-        let actions = div().id(format!("solver-grid-actions-{command}")).accessibility_id("solver-grid-actions")
+        let current = |view: &super::ConditionsView| view.grid_draft.as_ref().map(|d| (d.actions, d.apply_focus.clone()));
+        let apply = control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus).flex_none();
+        let cancel = control("solver-grid-cancel", "취소", 91).flex_none();
+        let actions = div().id(self.actions.id("solver-grid-actions")).accessibility_id("solver-grid-actions")
             .role(Role::Group).aria_label("격자 조건 편집").flex_none().w_full().flex().items_center()
             .gap_2().px_3().py_2().bg(gpui::rgb(0xffffff)).border_t_1().border_color(gpui::rgb(0xd5deea))
-            .child(control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus).flex_none()
-                .on_click(cx.listener(move |view, _, window, cx|
-                {
-                    if view.current_grid_draft(command)
-                    {
-                        view.apply_grid_draft(window, cx);
-                    }
-                })))
-            .child(control("solver-grid-cancel", "취소", 91).flex_none()
-                .on_click(cx.listener(move |view, _, window, cx|
-                {
-                    if view.current_grid_draft(command)
-                    {
-                        view.cancel_grid_draft(window, cx);
-                    }
-                })))
+            .child(self.actions.bind(apply, current, Workspace::apply_grid_draft, cx))
+            .child(self.actions.bind(cancel, current, Workspace::cancel_grid_draft, cx))
             .when_some(feedback::other(error), |bar, notice| bar.child(div().flex_1().min_w_0().child(notice)))
             .on_key_down(cx.listener(Workspace::grid_draft_key));
         (body, actions)
@@ -202,18 +192,10 @@ impl GridDraft
 
 impl Workspace
 {
-    /// @brief 취소한 뒤 같은 조건을 다시 열어도 이전 초안에서 온 적용과 취소는 받지 않는다.
-    fn current_grid_draft(&self, command: Uuid) -> bool
-    {
-        self.pane == super::Pane::Conditions && !self.has_input_review()
-            && self.conditions.as_ref().and_then(|view| view.grid_draft.as_ref())
-                .is_some_and(|draft| draft.command == command)
-    }
-
     /// @brief 본문과 고정 명령 영역에서 같은 순서로 국부 편집과 전체 초안을 닫는다.
     fn grid_draft_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        if event.keystroke.key == "escape"
+        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !event.is_held && !self.has_input_review()
         {
             self.escape_grid_draft(window, cx);
         }
@@ -221,6 +203,10 @@ impl Workspace
 
     pub(super) fn open_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.has_input_review() || self.conditions.as_ref().is_some_and(|view| view.editing_conditions())
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -275,6 +261,7 @@ impl Workspace
             Err(error) =>
             {
                 self.scroll.set_offset(Default::default());
+                draft.actions.renew();
                 let previous = window.focused(cx);
                 view.error = Some(draft.focus_error(&error, window, cx));
                 let focus = window.focused(cx).filter(|focus| Some(focus) != previous.as_ref());

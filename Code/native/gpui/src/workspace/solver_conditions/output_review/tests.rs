@@ -2,7 +2,7 @@
 
 use super::{evidence::measurements::terminations, layout::{preview_id, target_ratio}, supported};
 
-use super::{time_overrun, time_range, time_warning};
+use super::{time_notice, time_overrun, time_range, time_warning};
 use serde_json::json;
 
 /// @brief 급전 수가 다른 두 추정과 경곗값을 대조하고 누락값을 0초로 표시하지 않는다.
@@ -37,6 +37,23 @@ fn time_warning_needs_both_plan_limit_and_higher_upper_estimate()
     assert!(time_warning(&report, id).is_some());
     report["execution_estimate"]["wall_seconds_high"] = json!(null);
     assert!(time_warning(&report, id).is_none());
+}
+
+/// @brief 두 급전의 18·24 mm 공기 여유에서 추정 하한도 초과하는 경우만 명시한다.
+#[test]
+fn two_port_grid_budget_warns_when_the_whole_interval_exceeds_the_limit()
+{
+    for (low, high) in [(457.60, 1372.80), (756.71, 2270.12)]
+    {
+        let mut estimate = json!({"wall_seconds_low":low, "wall_seconds_high":high, "plan_wall_limit_seconds":240});
+        let (summary, message) = time_notice(&estimate).unwrap();
+        assert_eq!(summary, "예상 하한도 초과");
+        assert!(message.contains("가장 짧은 예상 계산 시간도"));
+        estimate["plan_wall_limit_seconds"] = json!(low);
+        assert!(time_notice(&estimate).unwrap().1.contains("높은 쪽"));
+        estimate["plan_wall_limit_seconds"] = json!(high);
+        assert!(time_notice(&estimate).is_none());
+    }
 }
 
 /// @brief 선택한 저장 값에서 출력 요청과 차단 상태를 얻되 미정 비율은 계산하지 않는다.

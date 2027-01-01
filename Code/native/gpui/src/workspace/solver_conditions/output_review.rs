@@ -79,7 +79,7 @@ pub(super) fn time_range(estimate: &Value) -> String
 }
 
 /// @brief 추정 범위 전체가 계획 상한을 넘는 경우와 일부만 넘는 경우를 구분한다.
-pub(super) fn time_overrun(estimate: &Value) -> Option<&'static str>
+fn time_notice(estimate: &Value) -> Option<(&'static str, &'static str)>
 {
     let high = estimate["wall_seconds_high"].as_f64()?;
     let limit = estimate["plan_wall_limit_seconds"].as_f64()?;
@@ -89,12 +89,18 @@ pub(super) fn time_overrun(estimate: &Value) -> Option<&'static str>
     }
     if estimate["wall_seconds_low"].as_f64().is_some_and(|low| low > limit)
     {
-        return Some("예상 하한도 초과");
+        return Some(("예상 하한도 초과", "가장 짧은 예상 계산 시간도 계획의 최대 한도를 넘습니다."));
     }
-    Some("초과 가능")
+    Some(("초과 가능", "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다."))
 }
 
-/// @brief 계획의 참고 처리율, 예상 저장량과 명시한 실행 한도를 실제 계측값과 구분해 표시한다.
+/// @brief 격자 속성의 한 줄 요약도 실행 전 검토와 같은 기준을 적용한다.
+pub(super) fn time_overrun(estimate: &Value) -> Option<&'static str>
+{
+    time_notice(estimate).map(|(summary, _)| summary)
+}
+
+/// @brief 계획의 참고 처리율, 예상 저장량과 명시한 실행 한도를 실제 계산 기록과 구분해 표시한다.
 pub(super) fn budget(report: &Value) -> Div
 {
     let estimate = &report["execution_estimate"];
@@ -117,8 +123,8 @@ pub(super) fn budget(report: &Value) -> Div
 /// @brief 입력 검사와 자원 표에는 같은 추정치 경고를 표시하고 실행 차단 판정은 코어에 맡긴다.
 pub(super) fn time_warning(report: &Value, id: &'static str) -> Option<gpui::Stateful<Div>>
 {
-    time_overrun(&report["execution_estimate"])?;
-    Some(label(id, "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다.".to_owned())
+    let (_, message) = time_notice(&report["execution_estimate"])?;
+    Some(label(id, message.to_owned())
         .px_2().py_1().rounded(px(3.)).border_1().border_color(rgb(0xf1cb86))
         .bg(rgb(0xfff8e8)).text_color(rgb(0x804800)))
 }

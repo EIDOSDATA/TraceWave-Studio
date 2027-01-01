@@ -143,7 +143,7 @@ impl ConditionsView
                 self.frequency.render(condition, &self.target_comparison, &self.historical, cx)
             }
             Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
-                saved_is_current.then_some(&self.grid_focus), cx),
+                saved_is_current.then_some((&self.grid_focus, &self.mesh_axes)), cx),
             Section::Output =>
             {
                 let edit = saved_is_current.then_some(termination::OutputEdit

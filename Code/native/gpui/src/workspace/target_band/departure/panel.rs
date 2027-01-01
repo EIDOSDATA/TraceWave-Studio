@@ -1,13 +1,33 @@
 //! @brief 확인한 항목과 기존 값, 새 입력을 한 표로 읽고 이동·저장 범위를 선택한다.
 
 use super::decision::Decision;
-use super::{Context, PendingTargetInput, TargetDeparture, Workspace};
+use super::{Context, Editor, Owner, PendingTargetInput, TargetDeparture, Workspace};
 use crate::workspace::input_review::input_detail;
 use crate::workspace::{label, section_title};
 use gpui::{Div, KeyDownEvent, Role, Stateful, div, prelude::*, rems, rgb};
 
+/// @brief 조건 이름 안의 숫자나 구분자는 보존하고 맨 끝에 덧붙인 기준 조건 ID만 줄인다.
+fn condition_caption(owner: Option<Owner>, title: &str) -> Option<String>
+{
+    let owner = owner.filter(|owner| matches!(owner.editor, Editor::SolverGrid | Editor::SolverTermination))?;
+    let (name, id) = title.rsplit_once(" · ")?;
+    (id == owner.object.to_string()).then(|| format!("{name} · {}", &id[..8]))
+}
+
 impl PendingTargetInput
 {
+    /// @brief 전체 식별자는 접근성 이름·값과 도움말에 유지한다.
+    fn editor_caption(&self) -> Stateful<Div>
+    {
+        let Some(caption) = condition_caption(self.owner, &self.title) else
+        {
+            return label("target-review-editor", self.title.clone());
+        };
+        let caption = label("target-review-editor", caption).min_w_0().max_w_full()
+            .aria_label(self.title.clone()).aria_value(self.title.clone());
+        crate::tool_icons::hint(caption, "기준 조건", &self.title, None)
+    }
+
     /// @brief 저장 단계에 도달한 편집을 버릴 수 있는 새 초안으로 표시하지 않는다.
     pub(in crate::workspace) fn render(&self, workspace: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
@@ -96,7 +116,7 @@ impl PendingTargetInput
                     view.child(crate::tool_icons::hint(notice, "입력 확인", error, None))
                 })
                 .child(div().flex_none().flex().flex_wrap().items_center().gap_1()
-                    .child(label("target-review-editor", self.title.clone()).text_color(rgb(0x20344c)).font_weight(gpui::FontWeight::SEMIBOLD))
+                    .child(self.editor_caption().text_color(rgb(0x20344c)).font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(label("target-review-action", self.route.clone().unwrap_or_else(|| self.action.description()))))
                 .when_some(self.removal.as_ref(), |view, target|
                 {
@@ -140,4 +160,18 @@ impl PendingTargetInput
         };
         crate::workspace::input_review::comparison_table("target-review", &self.title, after, &self.comparisons)
     }
+}
+
+/// @brief 이름에 포함된 구분자와 다른 편집기의 식별자는 변경하지 않는다.
+#[test]
+fn solver_caption_shortens_only_the_matching_source()
+{
+    let id = uuid::Uuid::from_u128(0x82f4aa0ac3bf4eca8b3ac100b5b92bbf);
+    let owner = Owner { editor: Editor::SolverGrid, object: id, command: uuid::Uuid::nil(), revision: uuid::Uuid::nil() };
+    let title = format!("새 격자 조건 · 기준 검수 · 국부 우선순위 · {id}");
+    assert_eq!(condition_caption(Some(owner), &title).as_deref(), Some("새 격자 조건 · 기준 검수 · 국부 우선순위 · 82f4aa0a"));
+    assert_eq!(condition_caption(Some(Owner { editor: Editor::SolverTermination, ..owner }), &title), condition_caption(Some(owner), &title));
+    assert_eq!(condition_caption(Some(Owner { editor: Editor::ObjectName, ..owner }), &title), None);
+    assert_eq!(condition_caption(Some(owner), "새 격자 조건 · 기준 보존 · 82f4aa0a"), None);
+    assert_eq!(condition_caption(None, &title), None);
 }

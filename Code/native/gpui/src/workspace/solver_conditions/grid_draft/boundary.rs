@@ -82,6 +82,7 @@ impl super::GridDraft
         if !boundary.focus[boundary.selection.face].handle().is_rendered(window)
         {
             boundary.selection = Selection::new(boundary.selection.face);
+            self.actions.renew();
         }
     }
 }

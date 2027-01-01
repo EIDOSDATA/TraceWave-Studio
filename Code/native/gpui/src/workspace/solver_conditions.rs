@@ -13,6 +13,7 @@ mod condition_creation;
 mod condition_layout;
 mod condition_navigation;
 mod departure;
+mod draft_actions;
 mod field_draft;
 mod field_recording;
 mod frequency;
@@ -91,6 +92,7 @@ pub(super) struct ConditionsView
     pending: Option<(Uuid, Uuid)>,
     applied_input: Option<departure::AppliedInput>,
     grid_focus: FocusTarget,
+    mesh_axes: mesh_preview::AxisNavigation,
     termination_focus: FocusTarget,
     field_focus: FocusTarget,
     radiation_focus: FocusTarget,
@@ -114,6 +116,7 @@ impl ConditionsView
             has_runs: false,
             grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None, applied_input: None,
             grid_focus: FocusTarget::new(43, window, cx),
+            mesh_axes: mesh_preview::AxisNavigation::new(scroll, window, cx),
             termination_focus: FocusTarget::new(43, window, cx),
             field_focus: FocusTarget::new(44, window, cx),
             radiation_focus: FocusTarget::new(45, window, cx),
@@ -184,7 +187,8 @@ fn condition_card(condition: &Value) -> Div
         .child(section_title(text(&condition["name"]).to_owned()).text_base().font_weight(gpui::FontWeight::SEMIBOLD))
 }
 
-fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusTarget>,
+fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>,
+    edit_focus: Option<(&FocusTarget, &mesh_preview::AxisNavigation)>,
     cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
@@ -203,14 +207,14 @@ fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshP
         let value = text(&settings["boundary_conditions"][index]);
         (format!("solver-condition-face-{index}"), vec![(*title).to_owned(), value.to_owned()])
     }).collect();
-    condition_card(condition).when_some(edit_focus, |card, focus|
+    condition_card(condition).when_some(edit_focus, |card, (focus, axes)|
         {
             let controls = div().flex().flex_wrap().gap_2()
                 .child(control("solver-preview-open", "격자 미리보기", 42)
                     .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
                 .child(focus.track(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
                     .on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx)))));
-            card.child(controls).when_some(preview, |card, preview| card.child(preview.render(Section::Grid, cx)))
+            card.child(controls).when_some(preview, |card, preview| card.child(preview.render_with_axes(Section::Grid, Some(axes), cx)))
         })
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))
