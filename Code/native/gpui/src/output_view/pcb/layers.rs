@@ -249,7 +249,9 @@ impl OutputView
             {
                 title.push_str(" · 선택됨");
             }
-            let button = control_frame_base(format!("pcb-layer-{index}"), title, 220 + (index % PAGE) as isize)
+            // 같은 행 번호라도 검토 형식이나 표시 층을 바꾸면 이전 단추를 재사용하지 않는다.
+            let button = control_frame_base(format!("pcb-layer-{}-{index}", self.visit.id()), title, 220 + (index % PAGE) as isize)
+                .accessibility_id(format!("pcb-layer-{index}"))
                 .child(name.to_owned()).border_1().border_color(rgb(0xd5deea))
                 .when(active, |button| button.bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)))
                 .hover(|button| button.bg(rgb(0xf0f5fc)))
