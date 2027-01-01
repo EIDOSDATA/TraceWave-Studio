@@ -31,7 +31,7 @@ impl OutputView
             let button = choice(format!("handoff-history-{index}"), format!("{name} · {short}"), chosen, 75 + index as isize)
                 .aria_label(format!("{name} · 발행 {id}{selected}"));
             let item = item.clone();
-            list = list.child(command(button, cx, move |view, _, _|
+            let action = command(button, cx, move |view, _, _|
             {
                 let form = &mut view.handoff;
                 form.ready()?;
@@ -44,7 +44,8 @@ impl OutputView
                     form.open_publication(item.clone());
                 }
                 Ok(Some(form.focus.publication.handle()))
-            }));
+            });
+            list = list.child(form.buttons.history[index].track_in_panel(action, &self.panels.left));
         }
         list
     }
@@ -69,10 +70,10 @@ impl OutputView
             .when(form.checking.is_some(), |panel| panel.child(label("handoff-checking",
                 "보존 ZIP의 파일 목록과 전달 범위를 대조하고 있습니다.".to_owned()).role(Role::Status)))
             .when(form.ready().is_ok() && form.checking.is_none(), |panel| panel.child(div().flex().flex_wrap().gap_1()
-                .child(verification::button(item.clone(), cx))
-                .when(!form.check_failed, |row| row.child(save_button(item.clone(), cx)))
-                .child(return_button(item.clone(), cx))))
-            .when(form.checking.is_some(), |panel| panel.child(return_button(item.clone(), cx)));
+                .child(form.buttons.verify.track(verification::button(item.clone(), cx)))
+                .when(!form.check_failed, |row| row.child(form.buttons.save.track(save_button(item.clone(), cx))))
+                .child(form.buttons.back.track(return_button(item.clone(), cx)))))
+            .when(form.checking.is_some(), |panel| panel.child(form.buttons.back.track(return_button(item.clone(), cx))));
         div().id(format!("handoff-package-{}", form.publication_visit))
             .min_w_0().flex().flex_col().gap_1().child(form.focus.publication.track(file))
             .when_some(checked, |panel, result|

@@ -57,7 +57,7 @@ impl OutputView
             .when(candidate["report_markdown"].is_string(), |row|
             {
                 let button = control("handoff-report-toggle", "보고서 미리보기", 189).aria_expanded(form.show_report);
-                row.child(location.bind(button, Action::Toggle, cx))
+                row.child(form.buttons.toggle.track(location.bind(button, Action::Toggle, cx)))
             });
         table.child(buttons)
             .when(form.show_report, |panel| panel.child(render_report(review, form, &location, cx)))
@@ -110,7 +110,7 @@ fn render_report(review: &Review, form: &HandoffView, location: &Location, cx: &
                 Action::Report(start.saturating_sub(REPORT_PAGE)), cx)))
             .when(end < total, |row| row.child(location.bind(control("handoff-report-more", "다음 보고서 줄", 192),
                 Action::Report(end), cx)))
-            .child(location.bind(control("handoff-report-mode", mode, 193), Action::Mode, cx))
+            .child(form.buttons.mode.track(location.bind(control("handoff-report-mode", mode, 193), Action::Mode, cx)))
             .when_some(links.hint(), |row, hint| row.child(label("handoff-report-keys", hint))));
     let body = if form.report_source
     {

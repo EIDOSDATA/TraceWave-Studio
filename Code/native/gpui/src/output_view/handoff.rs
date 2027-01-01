@@ -1,5 +1,6 @@
 //! @brief 보고서 근거와 선택 사본, 발행 요청 및 보존 ZIP 확인 상태를 분리한다.
 
+mod buttons;
 mod evidence;
 mod exchange;
 mod layout;
@@ -62,6 +63,7 @@ pub(super) struct HandoffView
     show_report: bool,
     report_source: bool,
     focus: Targets,
+    buttons: buttons::Buttons,
     file_page: usize,
     report_page: usize,
     report_line: Option<usize>,
@@ -70,7 +72,7 @@ pub(super) struct HandoffView
 impl HandoffView
 {
     /// @brief 공용 본문으로 복귀하는 초점은 현재 작업대의 실제 배치에서 위치를 확인한다.
-    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let focus = Targets
         {
@@ -106,6 +108,7 @@ impl HandoffView
             show_report: false,
             report_source: false,
             focus,
+            buttons: buttons::Buttons::new(scroll, window, cx),
             file_page: 0,
             report_page: 0,
             report_line: None,

@@ -1,6 +1,6 @@
 //! @brief 현재 검토와 보존 출력 상세에서 시작한 요청의 유효 범위를 관리한다.
 
-use super::{App, Mode, OutputView, Uuid, Window, pcb::Tab};
+use super::{App, Context, Mode, OutputView, Uuid, Window, Workspace, pcb::Tab};
 
 /// @brief 같은 전층 검토 해시를 쓰는 화면도 표시 탭과 선택 층을 따로 구분한다.
 #[derive(PartialEq)]
@@ -100,8 +100,12 @@ impl Visit
 impl OutputView
 {
     /// @brief 형식을 바꾸거나 보존 기록과 다른 작업을 거쳐 돌아온 뒤에 이전 단추를 재사용하지 않는다.
-    pub(crate) fn prepare_review_visit(&mut self, window: &Window, cx: &App)
+    pub(crate) fn prepare_review_visit(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
     {
+        if self.mode == Mode::Handoff
+        {
+            self.handoff.prepare_history(window, cx);
+        }
         let next = Target::read(self, cx);
         let focus = if self.detail.is_null()
         {

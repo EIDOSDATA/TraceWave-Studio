@@ -1,20 +1,21 @@
 //! @brief 왼쪽 봉인 원본과 이력, 오른쪽 출력 기준 및 가운데 인계 검토를 공용 작업대에 배치한다.
 
 use super::*;
+use buttons::OptionButton;
 use crate::result_view::table_with_spans;
 
 impl OutputView
 {
     /// @brief 좁은 창의 배치와 스크롤은 출력 작업대가 다른 출력 모드와 같은 기준으로 처리한다.
     pub(in crate::output_view) fn render_handoff(
-        &self, project: &Project, cx: &mut Context<Workspace>,
+        &self, project: &Project, side: Option<&ScrollHandle>, error: Option<Stateful<Div>>, cx: &mut Context<Workspace>,
     ) -> (Div, Div, Div)
     {
         let form = &self.handoff;
         let left = div().min_w_0().flex().flex_col().gap_2()
             .when(form.kind == Kind::Handoff && form.request.is_none() && form.published.is_null(), |left| left.child(self.sources(project, cx)))
             .child(self.render_package_history(cx));
-        let options = self.render_handoff_options(project, cx);
+        let options = self.render_handoff_options(project, side, cx);
         let center = div().min_w_0().flex().flex_col().gap_2()
             .when_some(form.notice.clone(), |center, (message, failed)|
             {
@@ -30,12 +31,15 @@ impl OutputView
             });
         if !form.published.is_null()
         {
-            return (left, options, center.child(section_title("보존한 인계 ZIP")).child(self.render_published_package(cx)));
+            return (left, options, center.children(error).child(section_title("보존한 인계 ZIP")).child(self.render_published_package(cx)));
         }
         let title = group("handoff-draft", "보고서와 인계".to_owned()).child(section_title("보고서와 인계"));
+        // 공유 확인에 실패해도 원인과 재검토 단추를 한 화면에서 읽는다.
+        let actions = div().min_w_0().flex().flex_col().gap_2()
+            .children(error).child(self.package_actions(cx));
         let center = center.child(form.focus.draft.track_section(title))
             .when(form.kind == Kind::Handoff && self.snapshot.is_some(), |center| center.child(summary(form)))
-            .child(self.package_actions(cx))
+            .child(form.buttons.review.track_trailing_preview(actions))
             .when(form.kind == Kind::Handoff, |center| center.child(self.render_handoff_evidence(cx)))
             .when_some(form.review.as_ref(), |center, review| center.child(self.render_package_review(review, cx)));
         (left, options, center)
@@ -52,42 +56,43 @@ impl OutputView
             .when(shown && ready, |row|
             {
                 let button = control("handoff-review", "인계 파일 목록 검토", 184);
-                row.child(command(button, cx, move |view, project, _|
+                row.child(command(button.track_focus(&form.buttons.review.handle()), cx, move |view, project, _|
                 {
                     view.require_draft(kind)?;
+                    view.handoff.buttons.review.reveal_after_layout(&view.handoff.buttons.page);
                     view.review_package(project)?;
                     Ok(Some(view.handoff.focus.files.handle()))
                 }))
             })
             .when(ready && form.review.as_ref().is_some_and(|review| !review.submitted), |row|
             {
-                row.child(build_button(form, control("handoff-build", "검토한 ZIP 발행", 185), cx))
+                row.child(form.buttons.build.track(build_button(form, control("handoff-build", "검토한 ZIP 발행", 185), cx)))
             })
             .when(form.request.is_some(), |row|
             {
-                row.child(build_button(form, control("handoff-retry", "원래 발행 요청 다시 확인", 185), cx))
+                row.child(form.buttons.build.track(build_button(form, control("handoff-retry", "원래 발행 요청 다시 확인", 185), cx)))
             })
     }
 
     /// @brief 편집 복원과 봉인 원본의 기준 개정을 구분하고 공유 확인은 선택 변경 시 해제한다.
-    fn render_handoff_options(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    fn render_handoff_options(&self, project: &Project, side: Option<&ScrollHandle>, cx: &mut Context<Workspace>) -> Div
     {
         let form = &self.handoff;
+        let kind_button = |key: OptionButton, id, title, kind, cx: &mut Context<Workspace>|
+        {
+            let button = tab(id, title, key.order(), form.kind == kind);
+            form.buttons.option(key, side, command(button, cx, move |view, project, _|
+            {
+                view.switch_package_kind(kind, project)?;
+                view.handoff.buttons.changed(key);
+                Ok(None)
+            }))
+        };
         let mut options = div().min_w_0().flex().flex_col().gap_2()
             .child(section_title("출력 기준").text_sm().bg(rgb(0xf4f7fb)).p_2())
             .child(label("handoff-project", format!("프로젝트 {}", project.id())))
-            .child(command(tab("handoff-kind", "읽기 전용 보고서와 인계", 110, form.kind == Kind::Handoff),
-                cx, |view, project, _|
-                {
-                    view.switch_package_kind(Kind::Handoff, project)?;
-                    Ok(None)
-                }))
-            .child(command(tab("handoff-archive-kind", "편집 복원용 프로젝트 묶음", 111, form.kind == Kind::Archive),
-                cx, |view, project, _|
-                {
-                    view.switch_package_kind(Kind::Archive, project)?;
-                    Ok(None)
-                }));
+            .child(kind_button(OptionButton::Handoff, "handoff-kind", "읽기 전용 보고서와 인계", Kind::Handoff, cx))
+            .child(kind_button(OptionButton::Archive, "handoff-archive-kind", "편집 복원용 프로젝트 묶음", Kind::Archive, cx));
         if !form.published.is_null()
         {
             return options.child(form.publication_origin());
@@ -111,8 +116,9 @@ impl OutputView
                 .child(label("handoff-saved", format!("저장 개정 {}", project.saved_revision())))
                 .when(form.ready().is_ok(), |options|
                 {
-                    let button = tab("handoff-archive-sources", "등록 원문 포함", 112, form.include_sources);
-                    options.child(command(button, cx, |view, _, _|
+                    let key = OptionButton::Sources;
+                    let button = tab("handoff-archive-sources", "등록 원문 포함", key.order(), form.include_sources);
+                    options.child(form.buttons.option(key, side, command(button, cx, move |view, _, _|
                     {
                         view.require_draft(Kind::Archive)?;
                         let form = &mut view.handoff;
@@ -120,19 +126,21 @@ impl OutputView
                         form.include_sources = !form.include_sources;
                         form.rights = false;
                         form.invalidate();
+                        form.buttons.changed(key);
                         Ok(None)
-                    }))
+                    })))
                 });
         }
         let options = options.child(label("handoff-sharing-state", scope::sharing(form)))
             .when(form.ready().is_ok() && (form.include_sources && kind == Kind::Archive
                 || !form.selected.is_empty() && kind == Kind::Handoff), |options|
             {
-                let button = tab("handoff-rights", "원문 공유 권한 확인", 113, form.rights);
+                let key = OptionButton::Rights;
+                let button = tab("handoff-rights", "원문 공유 권한 확인", key.order(), form.rights);
                 let selected = form.selected.clone();
                 let include_sources = form.include_sources;
                 let rights = form.rights;
-                options.child(command(button, cx, move |view, _, _|
+                options.child(form.buttons.option(key, side, command(button, cx, move |view, _, _|
                 {
                     view.require_draft(kind)?;
                     if view.handoff.selected != selected || view.handoff.include_sources != include_sources
@@ -144,8 +152,9 @@ impl OutputView
                     form.ready()?;
                     form.rights = !form.rights;
                     form.invalidate();
+                    form.buttons.changed(key);
                     Ok(None)
-                }))
+                })))
             });
         options.when_some(report::position(form), |options, position| options.child(position))
     }

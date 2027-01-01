@@ -40,6 +40,7 @@ fn begin(workspace: &mut Workspace, package: &Value, window: &mut Window, cx: &m
             Err(error) =>
             {
                 form.check_failed = true;
+                form.buttons.verify.reveal_after_layout(&form.buttons.page);
                 view.error = Some(error.to_string());
                 None
             }

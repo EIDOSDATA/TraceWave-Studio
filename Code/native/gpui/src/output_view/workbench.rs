@@ -6,7 +6,7 @@ use gpui::Pixels;
 /// @brief 본문을 움직이지 않고 원본 목록과 출력 옵션을 각각 스크롤한다.
 pub(super) struct Panels
 {
-    left: ScrollHandle,
+    pub(super) left: ScrollHandle,
     right: ScrollHandle,
     source_rows: Vec<FocusTarget>,
     record_rows: Vec<FocusTarget>,
@@ -69,12 +69,13 @@ impl OutputView
             .flex().flex_col().flex_1().min_h_0()
             .child(self.tabs(cx).flex_none().w_full().bg(rgb(0xffffff)).px_2().pt_1());
         let header = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .when_some(self.work_status(cx), |panel, status| panel.child(status))
-            .when_some(self.error.clone(), |panel, error| panel.child(alert("output-error", error)
-                .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2()));
+            .when_some(self.work_status(cx), |panel, status| panel.child(status));
+        let mut error = self.error.clone().map(|message| alert("output-error", message)
+            .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2());
         let (sources, options, center) = if self.mode == Mode::Handoff
         {
-            self.render_handoff(project, cx)
+            let options = widths(width).map(|_| &self.panels.right);
+            self.render_handoff(project, options, error.take(), cx)
         }
         else
         {
@@ -91,7 +92,7 @@ impl OutputView
             .border_l_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
             .child(options);
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(header).child(center);
+            .child(header.children(error)).child(center);
         let content = content.text_sm().text_color(rgb(0x20344c)).bg(rgb(0xffffff));
         let desk = div().w_full().min_w_0().flex();
         if let Some((left_width, right_width)) = widths(width)

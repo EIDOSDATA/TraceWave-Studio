@@ -86,7 +86,7 @@ impl HandoffView
             let button = choice(format!("handoff-evidence-{index}"), title.to_owned(), included, 124 + 2 * index as isize)
                 .aria_label(format!("{name} {title}"));
             let key = identity.clone();
-            item = item.child(command(button, cx, move |view, _, _|
+            item = item.child(self.buttons.include[index].track(command(button, cx, move |view, _, _|
             {
                 view.require_draft(Kind::Handoff)?;
                 let form = &mut view.handoff;
@@ -95,8 +95,9 @@ impl HandoffView
                 toggle(&mut form.selected, &key)?;
                 form.rights = false;
                 form.invalidate();
+                form.buttons.include[index].reveal_after_layout(&form.buttons.page);
                 Ok(None)
-            }));
+            })));
         }
         if output
         {

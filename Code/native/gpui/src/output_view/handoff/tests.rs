@@ -112,3 +112,29 @@ fn publication_uses_the_full_record_and_current_kind()
     history["items"][0]["artifact"]["sha256"] = json!("d".repeat(63));
     assert!(publication(&history, &history["items"][0]).is_err());
 }
+
+/// @brief 권한 확인과 원문 포함은 접어 쌓은 창에서는 본문, 넓은 창에서는 속성을 움직인다.
+#[test]
+fn sharing_controls_follow_the_actual_output_layout_after_resizing()
+{
+    use super::buttons::option_scroll;
+    use super::super::workbench::widths;
+    use gpui::{ScrollHandle, px};
+
+    let page = ScrollHandle::new();
+    let side = ScrollHandle::new();
+    for (width, expected) in [(692., &page), (920., &side), (1640., &side), (919., &page)]
+    {
+        let active = widths(px(width)).map(|_| &side);
+        assert!(std::ptr::eq(option_scroll(&page, active), expected));
+    }
+}
+
+/// @brief 발행 형식·사본·공유 확인은 발행 상세와 다른 정지점을 쓰고 원래의 순서를 유지한다.
+#[test]
+fn handoff_options_precede_the_publication_and_keep_the_original_tab_stops()
+{
+    use super::buttons::OptionButton::{Archive, Handoff, Rights, Sources};
+    let options = [Handoff, Archive, Sources, Rights];
+    assert_eq!(options.map(|button| button.order()), [110, 111, 112, 113]);
+}
