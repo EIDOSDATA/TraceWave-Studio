@@ -166,6 +166,11 @@ impl CatalogView
             Destination::Return =>
             {
                 let port = matches!(self.editor, Some(ReviewEditor::Port(_)));
+                // @brief 편집 전에 보였던 이전 채택 요청은 버리되 후보와 코어의 명령 ID는 그대로 둔다.
+                if let Some(review) = &mut self.review && review.comparison.is_some()
+                {
+                    review.id.advance();
+                }
                 self.close_editor(window, cx);
                 if !port
                 {

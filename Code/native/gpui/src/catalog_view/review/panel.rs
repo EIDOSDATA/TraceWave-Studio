@@ -1,6 +1,7 @@
 //! @brief 초안 채택, 목적별 입력 상태와 별도 검증 범위를 같은 후보에서 읽도록 배치한다.
 
-use super::{CatalogView, Checks, Field, ProjectReview, label, review_status, section_title};
+use super::diagnostics::Field;
+use super::{CatalogView, Checks, ProjectReview, label, review_status, section_title};
 use crate::catalog_view::{Destination, ReviewEditor, ReviewId};
 use crate::workspace::{control, named_control};
 use gpui::{Context, Div, div, prelude::*, rgb};
@@ -46,6 +47,7 @@ pub(super) fn summary(
         if can_apply
         {
             status = status.child(apply_button(id, hash, cx)
+                .when_some(review.comparison.as_ref(), |button, table| button.track_focus(&table.apply.focus))
                 .bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce)));
         }
         if let Some((index, field)) = checks.first_edit()
@@ -54,6 +56,7 @@ pub(super) fn summary(
             let hash = hash.to_owned();
             let title = format!("{name} {} 설정", field.name());
             inputs = inputs.child(named_control("catalog-review-fix", title, 19)
+                .when_some(review.comparison.as_ref(), |button, table| button.track_focus(&table.fix.focus))
                 .bg(rgb(0xfff6e8)).text_color(rgb(0x784000)).border_color(rgb(0xa66116))
                 .on_click(cx.listener(move |view, _, window, cx|
                 {

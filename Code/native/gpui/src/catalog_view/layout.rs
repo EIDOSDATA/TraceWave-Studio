@@ -186,6 +186,15 @@ impl Render for CatalogView
         {
             106.
         };
+        // @brief 넓은 창에서만 검색 목록과 변경표 옆에 검토한 후보 단면을 따로 표시한다.
+        let side_section = if checks.is_some() && !editing_fields && window.viewport_size().width >= px(1120.)
+        {
+            reference.take()
+        }
+        else
+        {
+            None
+        };
         let entries = self.records(cx).p_2().bg(rgb(0xffffff))
             .when(compact, |list| list.gap_1().py_1())
             .when(reference.is_some() && !narrow, |list| list.max_h(px(112.)))
@@ -202,7 +211,13 @@ impl Render for CatalogView
         }
         let columns = div().w_full().flex().flex_1().min_h_0().gap_2()
             .when(narrow, |pane| pane.flex_col())
-            .child(sidebar).when(selected, |pane| pane.child(rows));
+            .child(sidebar).when(selected, |pane| pane.child(rows))
+            .when_some(side_section, |pane, section|
+            {
+                pane.child(div().id("catalog-review-section").accessibility_id("catalog-review-section")
+                    .role(Role::Group).aria_label("검토한 후보 단면").w(px(284.)).min_h_0().overflow_y_scroll()
+                    .bg(rgb(0xffffff)).p_2().child(section_title("검토한 후보 단면")).child(section))
+            });
         body.child(columns).child(self.source_info(cx))
     }
 }

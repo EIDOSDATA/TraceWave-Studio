@@ -6,12 +6,13 @@ use serde_json::Value;
 use uuid::Uuid;
 
 mod checks;
+mod comparison;
 mod diagnostics;
 mod panel;
 
 pub(super) use checks::Checks;
 pub(super) use panel::apply_button;
-use diagnostics::Field;
+pub(super) use comparison::Comparison;
 
 /// @brief 코어의 채택 명령은 유지하고, 같은 내용도 재검토가 성공할 때마다 화면에서 구분한다.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,11 +125,16 @@ pub(super) fn project_panel(
     let removals = count("removed");
     let changed = count("changed");
     let id = review.id;
+    let mut summary = panel::summary(review, checks, show_controls, cx);
+    if let Some(table) = &review.comparison
+    {
+        summary = table.fix.track(scroll, table.apply.track(scroll, summary));
+    }
     let mut view = div().id(id.group_id())
         .accessibility_id("catalog-project-review").role(Role::Group)
         .aria_label("프로젝트 적층 후보").flex().flex_col().gap_1().border_1().rounded(px(4.))
         .border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff)).p_2()
-        .child(panel::summary(review, checks, show_controls, cx))
+        .child(summary)
         .child(label("catalog-review-thickness", thickness_summary(candidate)))
         .child(label("catalog-project-changes",format!("추가 {additions}층 · 제거 {removals}층 · 수정 {changed}층")));
     if !review.ports.is_empty()
@@ -136,38 +142,9 @@ pub(super) fn project_panel(
         let updates = review.input.pointer("/specification/port_updates");
         view = view.child(port_editor::port_list(&review.ports, updates, id, show_controls, scroll, cx));
     }
-    if let Some(layers) = candidate["candidate_layers"].as_array()
+    if let Some(table) = &review.comparison
     {
-        for (index,layer) in layers.iter().enumerate()
-        {
-            let missing = checks.needs_material(index);
-            let mut text = layer_text(layer);
-            if missing
-            {
-                text = format!("{text} · 재료 미정").into();
-            }
-            else if let Some(name) = diagnostics::material_name(candidate, layer)
-            {
-                text = format!("{text} · {name}").into();
-            }
-            let row = div().flex().flex_wrap().items_center().gap_2().child(div().id(("catalog-project-layer",index))
-                .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label)
-                .when(missing || checks.missing(index, Field::Thickness), |line| line.text_color(rgb(0x864600)))
-                .aria_value(text.clone()).child(text))
-                .when(show_controls, |row| row.child(div().id(("catalog-edit-layer",index))
-                    .accessibility_id(format!("catalog-edit-layer-{index}")).role(Role::Button).tab_index(30+index as isize)
-                    .aria_label(format!("{} 층 설정",layer["name"].as_str().unwrap_or("층")))
-                    .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
-                    .focus(|style| style.border_color(rgb(0x125ba3))).child("층 설정")
-                    .on_click(cx.listener(move |view, _, window, cx|
-                    {
-                        if id.current(view)
-                        {
-                            view.edit_layer(index, window, cx);
-                        }
-                    }))));
-            view = view.child(row);
-        }
+        view = view.child(table.rows_view(review, checks, show_controls, scroll, cx));
     }
     if !checks.details.is_empty() || !checks.remaining.is_empty()
     {

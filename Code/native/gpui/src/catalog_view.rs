@@ -44,6 +44,7 @@ struct ProjectReview
     id: ReviewId,
     ports: Vec<ReviewPort>,
     deferred: material_editor::Deferred,
+    comparison: Option<review::Comparison>,
 }
 
 enum ReviewEditor
@@ -187,7 +188,8 @@ impl CatalogView
             let context = project.pcb_selection_context()?;
             let ports = context["ports"].as_array().into_iter().flatten()
                 .filter_map(|port| ReviewPort::new(port, window, cx)).collect();
-            Ok(ProjectReview { input, candidate, id: ReviewId::new(), ports, deferred: Default::default() })
+            let comparison = Some(review::Comparison::new(&context, &candidate, window, cx));
+            Ok(ProjectReview { input, candidate, id: ReviewId::new(), ports, comparison, deferred: Default::default() })
         })();
         self.review = match result
         {
@@ -368,6 +370,7 @@ impl CatalogView
                     candidate,
                     id: ReviewId::new(),
                     ports: Vec::new(),
+                    comparison: None,
                     deferred,
                 });
                 self.query.read(cx).focus.clone().focus(window, cx);
