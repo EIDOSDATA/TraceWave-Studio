@@ -21,6 +21,10 @@ impl ConditionsView
         }
         else
         {
+            if let Some(draft) = &mut self.termination_draft
+            {
+                draft.prepare_actions(window);
+            }
             (self.editor(cx), None)
         };
         let saved = rows(&self.report["saved"]);

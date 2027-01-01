@@ -40,7 +40,8 @@ impl ReviewFocus
         let action = control(id, "기록 조건 상세 검토", 47)
             .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| invoke(&(), window, cx));
-        div().flex().child(self.action.track(action))
+        // 초점이 검토 단추에 남아도 아래에 열린 시간·원시 출력 추정값부터 볼 수 있게 한다.
+        div().flex().child(self.action.track_section(action))
     }
 
     /// @brief 긴 자원 표 전체가 초점 영역을 덮지 않도록 표 직전의 제목에 초점을 둔다.

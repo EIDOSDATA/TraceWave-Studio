@@ -3,7 +3,7 @@
 use super::{FIELDS, TerminationDraft};
 use super::super::{input_notice, output_controls};
 use crate::workspace::input_review::input_detail;
-use gpui::{Div, Stateful};
+use gpui::{Div, Stateful, div, prelude::*, px};
 
 /// @brief 내부 원문 경로를 실제로 고칠 항목과 연결한다.
 pub(super) fn field(error: &str) -> Option<usize>
@@ -33,8 +33,16 @@ impl TerminationDraft
     /// @brief 키보드로 돌아오면 값과 안내를 한 번에 볼 수 있도록 배치한다.
     pub(super) fn input(&self, index: usize, error: Option<&str>) -> Div
     {
+        let group = "solver-stop-input-group";
+        if index > 0 && let Some(message) = error.filter(|value| field(value) == Some(index))
+        {
+            // 수치 오류 복귀 때는 입력 아래의 안내와 적용·취소까지 읽을 수 있도록 입력부터 보여 준다.
+            let content = div().id((group, index)).flex().flex_col().gap_1()
+                .child(self.inputs[index].clone()).child(notice(message));
+            return self.input_focus[index].track_input_section(content).flex_1().min_w(px(210.));
+        }
         let alert = error.filter(|value| field(value) == Some(index)).map(notice);
-        output_controls::input("solver-stop-input-group", index, &self.inputs[index], &self.input_focus[index], alert)
+        output_controls::input(group, index, &self.inputs[index], &self.input_focus[index], alert)
     }
 }
 

@@ -2,6 +2,7 @@
 
 use super::{FocusTarget, Workspace, control, label, rows, section_title, text, uuid};
 use super::departure::{AppliedInput, RejectedInput};
+use super::draft_actions::DraftActions;
 use crate::note::Note;
 use crate::workspace::TargetDeparture;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*};
@@ -47,6 +48,7 @@ pub(super) struct TerminationDraft
     source: Uuid,
     source_name: String,
     command: Uuid,
+    actions: DraftActions,
     inputs: [Entity<Note>; FIELDS.len()],
     initial: [String; FIELDS.len()],
     rejected: Option<RejectedInput<FocusHandle>>,
@@ -80,8 +82,17 @@ impl TerminationDraft
         Ok(Self
         {
             revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), inputs,
-            initial, rejected: None, input_focus, action_focus,
+            actions: DraftActions::new(source), initial, rejected: None, input_focus, action_focus,
         })
+    }
+
+    /// @brief 확인창에서 돌아온 뒤 입력과 초점을 보존하고 이전 적용과 취소만 만료한다.
+    pub(super) fn prepare_actions(&mut self, window: &Window)
+    {
+        if !self.action_focus[0].handle().is_rendered(window)
+        {
+            self.actions.renew();
+        }
     }
 
     /// @brief 입력 중인 한글 조합에 따라 취소와 적용을 보호한다.
@@ -94,6 +105,9 @@ impl TerminationDraft
                 self.review_input(cx).is_some_and(|input| issue.current(&input.comparisons).is_some())
             })
         });
+        let current = |view: &super::ConditionsView| view.termination_draft.as_ref().map(|d| (d.actions, d.action_focus[0].handle()));
+        let apply = control("solver-stop-apply", "새 종료 조건 적용", 37);
+        let cancel = control("solver-stop-cancel", "취소", 38);
         div().flex().flex_col().gap_2().child(section_title("새 종료 조건 편집"))
             .child(label("solver-stop-source", format!("기준 조건 {}", self.source_name)))
             .child(label("solver-stop-entry", "적용하면 새 조건이 생깁니다. 저장 후 별도로 실행하십시오.".to_owned()))
@@ -101,14 +115,13 @@ impl TerminationDraft
             .child(label("solver-stop-limits", "계산 단계 1000~200000 · 에너지 비율 1e-9~1e-3".to_owned()))
             .child(div().flex().flex_wrap().gap_2().child(self.input(1, error)).child(self.input(2, error)))
             .children(feedback::other(error))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(self.action_focus[0].track(control("solver-stop-apply", "새 종료 조건 적용", 37)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_termination_draft(window, cx)))))
-                .child(self.action_focus[1].track(control("solver-stop-cancel", "취소", 38)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_termination_draft(window, cx))))))
+            .child(div().id(self.actions.id("solver-stop-actions")).flex().flex_wrap().gap_2()
+                .child(self.action_focus[0].track(self.actions.bind(apply, current, Workspace::apply_termination_draft, cx)))
+                .child(self.action_focus[1].track(self.actions.bind(cancel, current, Workspace::cancel_termination_draft, cx))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
             {
-                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.termination_draft.as_ref())
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !event.is_held
+                    && !view.has_input_review() && view.conditions.as_ref().and_then(|view| view.termination_draft.as_ref())
                     .is_some_and(|draft| draft.inputs.iter().all(|input| input.read(cx).committed_value().is_some()))
                 {
                     view.cancel_termination_draft(window, cx);
@@ -148,6 +161,10 @@ impl Workspace
     /// @brief 같은 개정의 선택 조건이 있을 때만 새 종료 조건을 연다.
     pub(super) fn open_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.has_input_review() || self.conditions.as_ref().is_some_and(|view| view.editing_conditions())
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -202,7 +219,12 @@ impl Workspace
             }
             Err(error) =>
             {
+                draft.actions.renew();
                 view.error = Some(draft.focus_error(&error, window, cx));
+                if let Some(index) = view.error.as_deref().and_then(feedback::field)
+                {
+                    draft.input_focus[index].reveal_after_layout(&self.scroll);
+                }
                 let focus = window.focused(cx).filter(|focus| draft.inputs.iter().any(|input| &input.read(cx).focus == focus));
                 let field = view.error.as_deref().and_then(feedback::field).map(|index| FIELDS[index].1);
                 draft.rejected = review.zip(focus).map(|(form, focus)| RejectedInput::new(form.comparisons, focus, field));
@@ -236,4 +258,20 @@ impl Workspace
             cx.notify();
         }
     }
+}
+
+/// @brief 한도 안의 단계라도 비율 교정 전후의 접근성 단추는 공유하지 않는다.
+#[test]
+fn termination_correction_uses_new_controls_for_the_same_condition()
+{
+    let source = Uuid::from_u128(65);
+    let mut active = DraftActions::new(source);
+    let before = active.id("solver-stop-actions");
+    assert!(matches!(values::limits("10000", "1e-2"),
+        Err(Error::FieldContext { path: "settings.end_criterion", .. })));
+    active.renew();
+    let corrected = active.id("solver-stop-actions");
+    assert_ne!(before, corrected);
+    assert_eq!(values::limits("10000", "1e-5").unwrap(), (10_000, 1e-5));
+    assert_ne!(corrected, DraftActions::new(source).id("solver-stop-actions"));
 }
