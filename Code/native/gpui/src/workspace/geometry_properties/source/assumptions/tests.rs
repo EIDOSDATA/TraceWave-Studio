@@ -1,12 +1,37 @@
 //! @brief 보존 원문의 조건, 누락, 사용자값과 목표 개정 대응을 확인한다.
 
-use super::{conditions, snapshot, summary, target};
+use super::{conditions, snapshot, summary, table, target};
 use serde_json::{Value, json};
 
 /// @brief 제품에 포함된 원문 카드의 조건·표현·순서를 그대로 시험에 사용한다.
 fn cards() -> Value
 {
     serde_json::from_str(include_str!("../../../../../../src/project/template/cards.json")).unwrap()
+}
+
+/// @brief 작은 창에서 G009의 두께와 환산값, 확인 상태 및 미정 항목의 끝 단어를 분리하지 않는다.
+#[test]
+fn wrapped_conditions_keep_dimensions_and_korean_words_together()
+{
+    let source = cards();
+    let conditions = conditions::condition_rows(&source[5]);
+    let conflict = &conditions[0].fields;
+    let groups = table::word_groups(&conflict[1]);
+    assert!(groups.contains(&"0.8 mm와"));
+    assert!(groups.contains(&"0.034 inch(0.8636 mm)를"));
+    assert_eq!(table::word_groups(&conflict[2]).last(), Some(&"보류"));
+    let unknown = source[3]["evidence"]["unknown"][0].as_str().unwrap();
+    assert_eq!(table::word_groups(unknown).last(), Some(&"조건"));
+    for card in &source.as_array().unwrap()[2..=5]
+    {
+        for row in conditions::condition_rows(card)
+        {
+            for value in row.fields
+            {
+                assert_eq!(table::word_groups(&value).join(" "), value);
+            }
+        }
+    }
 }
 
 /// @brief 같은 문헌을 쓰는 카드도 개별 원문에 적힌 불일치와 생략 수만 읽는다.

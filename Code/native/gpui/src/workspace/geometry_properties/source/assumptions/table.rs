@@ -12,6 +12,26 @@ pub(super) struct Row<const N: usize>
     pub(super) warning: bool,
 }
 
+/// @brief 원문을 단어 사이에서만 나누고 인치와 괄호 안의 환산값도 같은 수량으로 묶는다.
+pub(super) fn word_groups(value: &str) -> Vec<&str>
+{
+    let mut groups = Vec::new();
+    let mut start = 0;
+    for (space, _) in value.match_indices(' ')
+    {
+        let rest = &value[space + 1..];
+        if value[..space].ends_with(|ch: char| ch.is_ascii_digit())
+            && ["mm", "inch", "mil", "GHz", "nH", "pF"].iter().any(|unit| rest.starts_with(*unit))
+        {
+            continue;
+        }
+        groups.push(&value[start..space]);
+        start = space + 1;
+    }
+    groups.push(&value[start..]);
+    groups
+}
+
 /// @brief 행과 각 셀의 접근성 이름을 시각적 줄바꿈에 관계없이 원문 그대로 둔다.
 pub(super) fn render<const N: usize>(
     id: &'static str, caption: &'static str, columns: [&'static str; N], data: Vec<Row<N>>,
@@ -32,6 +52,9 @@ pub(super) fn render<const N: usize>(
 fn line<const N: usize>(key: String, index: usize, fields: [String; N], warning: bool) -> gpui::Stateful<Div>
 {
     let row_id = format!("{key}-row");
+    // 원문 조건과 확인 상태만 단어별로 배치하고 사용자 입력의 공백과 줄바꿈은 그대로 둔다.
+    let wrap = key.strip_prefix("geometry-source-").and_then(|item| item.split_once('-'))
+        .is_some_and(|(kind, _)| matches!(kind, "reported" | "conflict" | "omitted" | "unknown"));
     let main = if N == 3 { 1 } else { 0 };
     let role = if index == 0 { Role::ColumnHeader } else { Role::Cell };
     let status_width = match N
@@ -52,11 +75,19 @@ fn line<const N: usize>(key: String, index: usize, fields: [String; N], warning:
         .children(fields.into_iter().enumerate().map(move |(column, value)|
         {
             let id = if column == main { key.clone() } else { format!("{key}-cell-{column}") };
-            div().id(id.clone()).accessibility_id(id).role(role).aria_column_index(column)
+            let cell = div().id(id.clone()).accessibility_id(id).role(role).aria_column_index(column)
                 .aria_label(value.clone()).min_w_0().px_2().py_1()
                 .when(column == main, |cell| cell.flex_1().min_w(px(158.)))
                 .when(column < main, |cell| cell.w(px(124.)))
-                .when(column > main, |cell| cell.w(px(status_width)).max_w_full())
-                .child(value)
+                .when(column > main, |cell| cell.w(px(status_width)).max_w_full());
+            if wrap
+            {
+                cell.flex().flex_wrap().gap_x_1().children(word_groups(&value).into_iter().map(|part|
+                    div().flex_none().max_w_full().child(part.to_owned())))
+            }
+            else
+            {
+                cell.child(value)
+            }
         }))
 }
