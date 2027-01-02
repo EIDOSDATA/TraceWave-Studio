@@ -4,6 +4,13 @@ use super::super::{LiteratureView, Workspace, change, control, input_box, label,
 use super::target_key;
 use gpui::{Context, Div, div, prelude::*, rgb};
 
+/// @brief 선택 테두리를 초점이 떠나도 유지하고 초점이 돌아오면 밑줄과 더 진한 선을 쓴다.
+fn selected_choice(button: gpui::Stateful<Div>) -> gpui::Stateful<Div>
+{
+    button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5))
+        .focus(|style| crate::preferences::CommandFocus::new(None).apply(style))
+}
+
 impl LiteratureView
 {
     /// @brief 초기식은 해당 카드의 내장 항목만 열며 직접 입력으로 돌아가면 이전 편집값을 복원한다.
@@ -17,7 +24,7 @@ impl LiteratureView
         {
             let explicit = control("literature-explicit", "명시 치수", 90)
                 .aria_selected(draft.recipe.is_none())
-                .when(draft.recipe.is_none(), |button| button.bg(rgb(0xdceaf8)))
+                .when(draft.recipe.is_none(), selected_choice)
                 .on_click(change(self.review_frame, cx, |draft| draft.recipe = None));
             return panel.child(div().flex().flex_wrap().gap_1().child(self.method_choices[0].track(explicit))
                 .children(recipes.iter().enumerate().map(|(index, recipe)|
@@ -27,7 +34,7 @@ impl LiteratureView
                     let button = named_control(format!("literature-recipe-{index}"), title, 91 + index as isize)
                         .min_w_0().max_w_full()
                         .aria_selected(selected)
-                        .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                        .when(selected, selected_choice)
                         .on_click(change(self.review_frame, cx, move |draft| draft.recipe = Some(index)));
                     self.method_choices[index + 1].track(button).max_w_full()
                 })));
@@ -46,10 +53,10 @@ impl LiteratureView
             let active = draft.target_size;
             panel = panel.child(div().flex().flex_wrap().gap_1()
                 .child(self.method_choices[0].track(control("literature-direct-size", "치수 직접 입력", 90)
-                    .aria_selected(!active).when(!active, |button| button.bg(rgb(0xdceaf8)))
+                    .aria_selected(!active).when(!active, selected_choice)
                     .on_click(change(self.review_frame, cx, |draft| draft.target_size = false))))
                 .child(self.method_choices[1].track(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 91)
-                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                    .aria_selected(active).when(active, selected_choice)
                     .on_click(change(self.review_frame, cx, |draft| draft.target_size = true))).max_w_full()));
         }
         panel
@@ -78,10 +85,10 @@ impl LiteratureView
                 let tab = 100 + index as isize * 3;
                 panel = panel.child(div().flex().flex_wrap().gap_1()
                     .child(named_control(format!("literature-original-{key}"), title, tab)
-                        .aria_selected(item.from_card).when(item.from_card, |button| button.bg(rgb(0xdceaf8)))
+                        .aria_selected(item.from_card).when(item.from_card, selected_choice)
                         .on_click(change(self.review_frame, cx, move |draft| draft.fields[index].from_card = true)))
                     .child(named_control(format!("literature-custom-{key}"), format!("{} 직접 입력", string(&field["label"])), tab + 1)
-                        .aria_selected(!item.from_card).when(!item.from_card, |button| button.bg(rgb(0xdceaf8)))
+                        .aria_selected(!item.from_card).when(!item.from_card, selected_choice)
                         .on_click(change(self.review_frame, cx, move |draft| draft.fields[index].from_card = false))));
             }
             if !item.from_card
@@ -123,7 +130,7 @@ impl LiteratureView
                     name.to_owned()
                 };
                 let button = named_control(format!("literature-layer-{index}"), title, 33 + index as isize)
-                    .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                    .when(selected, selected_choice)
                     .on_click(change(self.review_frame, cx, move |draft| draft.binding = Some(index)));
                 self.layer_choices[index].track(button)
             })))

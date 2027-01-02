@@ -93,7 +93,7 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
                 .border_l_2().pl_1().text_color(rgb(0x105598))
                 .border_color(rgb(if current { 0x1464ce } else { 0xd5deea }))
                 .hover(|style| style.bg(rgb(0xdbeafb)))
-                .focus(|style| style.bg(rgb(0x154e87)).text_color(rgb(0xffffff)));
+                .focus(|style| crate::preferences::CommandFocus::new(None).apply(style));
             view.file_action(button, pair, source, cx)
         });
     let files_table = div().id(format!("pcb-job-files-{}", view.visit.id())).min_w_0().w_full().child(table);

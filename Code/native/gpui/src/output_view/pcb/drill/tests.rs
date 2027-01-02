@@ -73,8 +73,22 @@ fn drill_missing_values_and_partial_span_never_invent_an_output()
     assert_eq!(values::check(&via), "부분 관통");
     assert_eq!(values::span(&via), "부분 관통 · L3 하부 → L2 상부 · 도체 3층");
     assert_eq!(values::destination(&via), "생성 파일 미확정");
-    assert_eq!(values::path(&via), "XNC 좌표 미확정");
+    assert_eq!(values::path(&via), "XNC 좌표 미확정 · 부분 관통에는 층별 XNC 드릴 파일이 필요합니다.");
     assert_eq!(values::plating(&via), "도금 미정");
+}
+
+/// @brief 미정이나 전층 관통의 좌표 누락에는 부분 관통 전용 안내를 붙이지 않는다.
+#[test]
+fn missing_coordinates_distinguish_partial_drill_files()
+{
+    for span in [json!(null), json!({"through":true})]
+    {
+        assert_eq!(values::path(&json!({"span":span})), "XNC 좌표 미확정");
+    }
+    let assigned = json!({"span":{"through":false},"output":{"file":"layers.xnc"}});
+    assert_eq!(values::path(&assigned), "XNC 좌표 미확정");
+    let center = json!({"span":{"through":false},"output":{"path":{"center_mm":[3.25,4.5]}}});
+    assert_eq!(values::path(&center), "중심 · X3.250000 Y4.500000 mm");
 }
 
 /// @brief 같은 쪽의 선택은 보존하고 다른 쪽을 다녀온 이전 요청은 동일한 원본이어도 거절한다.

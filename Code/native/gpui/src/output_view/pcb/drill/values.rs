@@ -124,7 +124,16 @@ pub(super) fn path(row: &Value) -> String
     {
         return format!("슬롯 중심 경로 · G00 {start} → G01 {end} mm");
     }
-    point("center_mm").map_or_else(|| "XNC 좌표 미확정".to_owned(), |center| format!("중심 · {center} mm"))
+    if let Some(center) = point("center_mm")
+    {
+        return format!("중심 · {center} mm");
+    }
+    // 부분 관통을 선택하면 위쪽 문제 목록을 벗어나도 출력 차단 사유를 함께 읽을 수 있다.
+    if row["span"]["through"] == false && !row["output"]["file"].is_string()
+    {
+        return "XNC 좌표 미확정 · 부분 관통에는 층별 XNC 드릴 파일이 필요합니다.".to_owned();
+    }
+    "XNC 좌표 미확정".to_owned()
 }
 
 /// @brief 공구가 미정이어도 완성 치수와 출력 여부는 별도 항목으로 남긴다.
