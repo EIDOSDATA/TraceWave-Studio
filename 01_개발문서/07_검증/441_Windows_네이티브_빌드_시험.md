@@ -12,6 +12,33 @@
 | [RC10 비교 환경 분리](#제품-트리의-rc10-격리) | Python 실행 명령이 없는 PATH에서 시험과 구현 감사 확인 |
 | [외부 환경 검수](#외부-환경-검수의-재개-조건) | 제2 Windows의 설치·서명과 macOS Metal 검수에 필요한 환경 |
 
+## 2027년 1월 2일 GPUI 추가 검수판
+
+4단계 01~84번의 [승인 시안 대조](433_윈도우_승인_시안_대조.md)에서 수정 단계별로 설치본을 구분했다. 2027-01-02 KST, Windows 11 Pro 26300.10253 x64에서 GPUI 패키지를 `cargo test --locked --offline`과 `cargo build --locked --offline`으로 확인했다. 아래의 통과 수는 해당 시점의 GPUI 시험 수이며 합산하지 않는다. 각 실행에 실패·제외된 시험은 없었다.
+
+| 설치본 | GPUI 통과 수 | 설치된 GPUI 실행 파일 SHA-256 |
+| --- | ---: | --- |
+| `tw201a` | 1044 | `6f07890b52c30c17b9ca5a18af805767571ed8f98362fa812c188e804e4eed66` |
+| `tw202a` | 1044 | `3efbe7e55a1f600eb06f13963530c256e03599a01e56c5f7e17e7682893bb418` |
+| `tw208a` | 1044 | `7ef9cf92d5db1b43cf85dbbafee22a61817ee474047f9e67f92e3657b7a3e705` |
+| `tw217a` | 1046 | `456491cc4d8ca23ff900866a575fe4b13247177d2476adcf92ebc9bfe5651a6c` |
+| `tw230a` | 1047 | `806f33d4a62d42bd4357efea5dddc82672711a67cae2253ef469418724c75008` |
+| `tw234a` | 1048 | `e9c5c0b271e46f7b6f30792eb59297aae80c23f32d26b9d83a3807d7d14662ec` |
+| `tw234b` | 1049 | `b48301ffe1e6d29aa29f6ad2d668ff079e7dae5691a752a7be7b98760f14e5e8` |
+| `tw241a` | 1049 | `c4ac7883c5f1b52a6654532d5c2b1ee8bf5f2744355cd81b5851804a318760b5` |
+| `tw243a` | 1050 | `87a18abfb49c6a65ff246783a8c7bfe40c2f7f94e0f358f1e1d7afdc9b47e9e8` |
+| `tw257a` | 1051 | `d720e37f6324a265f8c90aa10edc569f9ee1e23061cd88c28d9361bfb0b558d1` |
+| `tw262a` | 1051 | `eb24b769355942af6e6172bd918ff2210620425672c0e420b1ccfaad4c263702` |
+| `tw271a` | 1052 | `9bdabbf3601c2c6fd6adb42868b8964d34b2a8b8b75d7af1f506c198e923125d` |
+| `tw272a` | 1052 | `ff2d71ef03bdb05d5d108006a7da81b6893def1586435d584474b1e52b871ec8` |
+| `tw274a` | 1052 | `77a8f55226704003543a7f852d56dcba20e762d4a402be5dabd97dbbee87ef47` |
+| `tw278a` | 1052 | `7b9559bb4bfe381a8c662713cb23fbedf85057fe07dcb7f81af8552ee6e6138a` |
+| `tw282a` | 1052 | `c54d9cff2f81722b1df477a40b78bba50b6c0fb15c39b8d1893c90fa23cb3d56` |
+
+설치본 16개의 Setup과 ZIP, 설치 파일 목록을 12시 10분에 재대조했다. 각 검수판의 패키지 항목은 93개이고, 설치 파일 94개가 각 목록의 SHA-256과 일치했다. 마지막 `tw282a`의 미서명 내부 Setup은 `9fd38e4561435585a05dc31fe5db6322a9fd2a388a40944dbc7ba1ec8e0e0af7`, ZIP은 `7539365cd4daf94559c07c1aabb79ff44686730f6376fd7b8865954c367c65b3`이다. 이 빌드에서 환경 진단의 접근성 호출과 선택을 보완하고 82번을 재검수했다.
+
+로컬 기록은 `work/round2/builds-final.json`, 각 설치본의 시험 로그와 설치 폴더에 보관했다. 예를 들어 `tw282a`의 기록은 `work/tw282a-test.log`와 `work/setup53-tw282a` 아래 `setup.json`과 `installed.json`에 있다. 화면마다 사용한 실제 빌드와 수정 후 재검수 범위는 [436의 화면별 근거](436_GPUI_저장개정_기판과_S11.md)에서 확인한다. 이 기록은 출시 서명과 별도 PC의 설치, 마지막 빌드 하나로 84개 화면을 다시 확인하는 전체 회귀를 포함하지 않는다.
+
 ## 첫 Windows 빌드
 
 2026-12-04 KST에 Windows 11 Pro x64 빌드 26300에서 Rust 1.100.0 MSVC, Windows SDK, clang-cl 23.1.7과 CMake 4.4.3을 사용했다. 빌드와 시험의 PATH를 Cargo, 컴파일러, CMake, Ninja, Git과 Windows 시스템 경로로 구성했다. Python 명령 세 종류를 찾을 수 없는 상태에서 OCCT 런타임 폴더만 시험 시 추가했다.

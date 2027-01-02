@@ -172,7 +172,8 @@ impl EnvironmentView
             let name = record.title(index == self.diagnosis.selected);
             let button = self.diagnostic_choice(Choice::Record, index, format!("environment-diagnostic-{index}"), name.clone(), cx)
                 .w_full().min_w_0().flex_none().border_2().border_color(rgb(palette.line)).text_sm()
-                .aria_selected(index == self.diagnosis.selected).child(name)
+                // 기록 제목에 선택 여부가 있다. 단추에 선택 속성을 붙이면 Windows에서 호출 동작이 사라진다.
+                .child(name)
                 .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
                     .border_color(rgb(palette.highlight)))
                 .focus(move |style| palette.focus.apply(style));

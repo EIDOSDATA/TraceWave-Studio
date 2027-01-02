@@ -70,7 +70,9 @@ impl EnvironmentView
             };
             let name = format!("{title} · {state}");
             let button = self.diagnostic_choice(Choice::Worker, index, format!("environment-diagnostic-worker-{id}"), name, cx)
-                .role(Role::RadioButton).aria_selected(selected).w_full().min_w_0().child(title)
+                // Windows의 라디오 단추는 체크 상태로 선택 패턴을 노출한다.
+                .role(Role::RadioButton).aria_toggled(if selected { gpui::accesskit::Toggled::True }
+                    else { gpui::accesskit::Toggled::False }).w_full().min_w_0().child(title)
                 .border_1().border_color(rgb(palette.line))
                 .when(selected, |button| button.border_color(rgb(palette.highlight)))
                 .focus(move |style| palette.focus.apply(style));
