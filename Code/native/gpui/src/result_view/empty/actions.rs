@@ -2,6 +2,7 @@
 
 use super::{DesktopSolverAttempt, EmptyView, Publication, Tab, Workspace, attempt};
 use super::controls::Controls;
+use crate::preferences::{self, CommandFocus};
 use crate::workspace::{control, control_frame_base};
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, rgb};
 
@@ -47,12 +48,12 @@ fn open_result(record: Publication, workspace: &mut Workspace, window: &mut Wind
 }
 
 /// @brief 실행 전 검토와 완료 원본 열기를 같은 강조 색으로 구분한다.
-fn primary(id: &'static str, title: &'static str, order: isize) -> Stateful<Div>
+fn primary(id: &'static str, title: &'static str, order: isize, focus: CommandFocus) -> Stateful<Div>
 {
     control_frame_base(id, title, order).child(title).px_3().border_1()
         .bg(rgb(0x1464ce)).border_color(rgb(0x1464ce)).text_color(rgb(0xffffff))
         .hover(|button| button.bg(rgb(0x1157b3)))
-        .focus(|button| button.border_color(rgb(0x102f52)))
+        .focus(|button| focus.apply(button))
 }
 
 impl EmptyView
@@ -64,6 +65,7 @@ impl EmptyView
     ) -> Stateful<Div>
     {
         let controls = Controls::new(self.generation, job);
+        let focus = CommandFocus::new(preferences::system_colors(preferences::current(cx)));
         let open = control("result-empty-open", "파일 가져오기", 35);
         let review = if publication.is_some() && can_select
         {
@@ -71,7 +73,7 @@ impl EmptyView
         }
         else
         {
-            primary("result-empty-review", "해석 입력 확인", 36)
+            primary("result-empty-review", "해석 입력 확인", 36, focus)
         };
         div().id(controls.id()).w_full().flex().flex_wrap().justify_center().gap_1()
             .child(controls.bind(&self.open, open, cx, open_import))
@@ -87,7 +89,7 @@ impl EmptyView
             })
             .when_some(publication.filter(|_| can_select), |row, record|
             {
-                let show = primary("result-empty-published", "완료 결과 열기", 38);
+                let show = primary("result-empty-published", "완료 결과 열기", 38, focus);
                 row.child(controls.bind(&self.published, show, cx, move |workspace, window, cx|
                 {
                     open_result(record, workspace, window, cx);
