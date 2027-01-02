@@ -157,7 +157,7 @@ impl LiteratureView
         let target_choices = choices(50, rows(&context["targets"]).len() + 1);
         let method_choices = choices(90, inputs::method_count(cards));
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
-        let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
+        let search = cx.new(|cx| Note::new("literature-search", "카드명 또는 문헌 번호", cx).with_tab_index(32));
         let card_list = cards::CardList::new(cards.len(), search.read(cx).focus.clone(), window, cx);
         let changed = cx.observe(&search, |workspace, search, cx|
         {
