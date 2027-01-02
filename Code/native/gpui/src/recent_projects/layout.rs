@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::workspace::{control_frame_base, label};
+use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
 const EDGE: u32 = 0xd5deea;
 pub(super) const BLUE: u32 = 0x1464ce;
@@ -9,7 +10,7 @@ pub(super) const SELECTED_FILL: u32 = 0xe7f1ff;
 
 impl Studio
 {
-    /// @brief 환경 진단은 기존 상단 명령에서 열고 시작 화면에서 작업자를 자동 실행하지 않는다.
+    /// @brief 작은 창은 시작 명령과 환경 진단을 한 줄로 모아 검색 목록의 높이를 보존한다.
     pub(crate) fn startup(&self, compact: bool, cx: &mut Context<Self>) -> Div
     {
         let colors = crate::preferences::system_colors(crate::preferences::current(cx));
@@ -29,15 +30,58 @@ impl Studio
                 .child(crate::studio_header::wordmark(colors))
                 .child(label("startup-purpose", "안테나 설계 작업 공간".to_owned()).mb_3()))
             .child(create).child(open).child(recover)
-            .when(!compact, |bar| bar.child(div().flex_1().min_h_0())
-                .child(section_title("실행 환경").text_sm())
-                .child(label("startup-environment", "상단 환경 진단에서 CAD와 해석 작업자의 연결을 확인하세요.".to_owned())));
+            .when(!compact, |bar| bar.child(div().flex_1().min_h_0()))
+            .child(self.startup_environment(compact, cx));
         div().w_full().flex_1().min_h_0().min_w_0().flex().text_sm().text_color(rgb(0x20344c))
             .bg(rgb(0xffffff)).border_1().border_color(rgb(EDGE))
             .when(compact, |panel| panel.flex_col())
             .child(actions)
             .child(self.recent.render(compact, cx))
     }
+
+    /// @brief 메모리의 경로 설정과 실행 중인 코어 버전만 읽고 작업자 실행과 파일 탐색은 진단 창에 맡긴다.
+    fn startup_environment(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div>
+    {
+        let [core, cad, solver] = environment_lines(&DesktopRuntimePaths::desktop_selection());
+        let guidance = "CAD와 해석 작업자 없이도 설계 입력과 저장이 가능합니다.";
+        let description = format!("{core} · {cad} · {solver} · 연결 응답 미확인. {guidance}");
+        let button = named_control_frame("open-environment", "환경 진단", 21)
+            .track_focus(&self.environment_button).w_full().bg(rgb(0xffffff))
+            .focus(|style| style.underline().border_color(rgb(0x0b2545)))
+            .on_click(cx.listener(Self::open_environment));
+        let group = div().id("startup-environment").accessibility_id("startup-environment")
+            .role(Role::Group).aria_label(format!("실행 환경 · {description}"))
+            .flex().flex_col().min_w_0().line_height(gpui::rems(19. / 16.));
+        if compact
+        {
+            let button = button.flex().flex_col().items_center().px_1().py(px(2.))
+                .child("환경 진단")
+                .child(div().text_size(gpui::rems(12. / 16.)).line_height(gpui::rems(16. / 16.))
+                    .text_color(rgb(0x425970)).child("CAD·openEMS 미확인"));
+            return group.flex_1().min_w(px(155.))
+                .child(crate::tool_icons::hint(button, "환경 진단", &description, None));
+        }
+        group.gap_1().border_t_1().border_color(rgb(EDGE)).pt_2()
+            .child(section_title("실행 환경").text_sm())
+            .child(label("startup-environment-core", core))
+            .child(label("startup-environment-cad", cad))
+            .child(label("startup-environment-openems", solver))
+            .child(label("startup-environment-response", "연결 응답 미확인".to_owned()))
+            .child(button.child("환경 진단 열기"))
+            .child(label("startup-environment-guidance", guidance.to_owned())
+                .text_color(rgb(0x1157b3)).bg(rgb(0xeaf3ff)).p_2())
+    }
+}
+
+/// @brief 경로의 선택 방식은 응답 성공이나 연결 실패를 뜻하지 않는다.
+pub(super) fn environment_lines(paths: &DesktopRuntimePaths) -> [String; 3]
+{
+    let choice = |path: &Option<PathBuf>| if path.is_some() { "직접 지정" } else { "자동 검색" };
+    [
+        format!("프로젝트 코어 {}", DesktopRuntimeCheck::core_version()),
+        format!("CAD · {}", choice(&paths.cad)),
+        format!("openEMS · {}", choice(&paths.openems)),
+    ]
 }
 
 impl RecentProjects
@@ -69,18 +113,18 @@ impl RecentProjects
         let visible = &self.view.visible;
         let Some(selected) = self.view.selected else
         {
-            let message = if self.projects.is_empty()
+            let (message, guidance) = if self.projects.is_empty()
             {
-                "최근에 연 프로젝트가 없습니다."
+                ("최근에 연 프로젝트가 없습니다.",
+                    "새 프로젝트를 만들거나 저장 폴더를 여세요. CAD와 해석 작업자 없이도 입력과 저장이 가능합니다.")
             }
             else
             {
-                "검색과 일치하는 최근 프로젝트가 없습니다."
+                ("검색과 일치하는 최근 프로젝트가 없습니다.",
+                    "프로젝트 이름이나 경로로 다시 찾으세요. 검색어를 지우면 최근 목록과 이전 선택이 돌아옵니다.")
             };
             return panel.child(status_label(message))
-                .child(label("startup-guidance",
-                    "새 프로젝트를 만들거나 저장 폴더를 여세요. CAD와 해석 작업자 없이도 입력과 저장이 가능합니다.".to_owned())
-                    .bg(rgb(0xeaf3ff)).p_2());
+                .child(label("startup-guidance", guidance.to_owned()).bg(rgb(0xeaf3ff)).p_2());
         };
         panel.child(div().id("recent-project-columns").accessibility_id("recent-project-columns").role(Role::Group)
             .aria_label("프로젝트, 위치, 저장 개정 시각, 상태").flex_none().px_2().py_1().bg(rgb(0xf1f5fa))
@@ -115,7 +159,11 @@ fn detail(project: &DesktopRecentProject, action_id: usize, compact: bool, cx: &
     }
     else
     {
-        ("저장 개정", control("recent-project-open", "선택한 프로젝트 열기", 19)
+        ("저장 개정", control_frame_base("recent-project-open", "선택한 프로젝트 열기", 19)
+            .bg(rgb(BLUE)).text_color(rgb(0xffffff)).border_1().border_color(rgb(BLUE))
+            .hover(|style| style.bg(rgb(0x1157b3)))
+            .focus(|style| style.border_color(rgb(0x0b2545)).underline())
+            .child("선택한 프로젝트 열기")
             .on_click(cx.listener(move |studio, _, window, cx|
             {
                 if studio.recent.view.action_id == action_id

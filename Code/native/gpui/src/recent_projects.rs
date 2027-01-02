@@ -31,7 +31,11 @@ impl RecentProjects
     {
         let search = cx.new(|cx| Note::new("recent-project-search", "프로젝트 이름 또는 경로 검색", cx).with_tab_index(6));
         search.update(cx, |note, cx| note.dock_in_header(cx));
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |studio, search, cx|
+        {
+            studio.recent.view.commit_query(search.read(cx).committed_value());
+            cx.notify();
+        }).detach();
         let focus = selection::Rows::new(cx);
         Self {
             focus, view: selection::Listing::default(), settings: settings_directory(), projects: Vec::new(),

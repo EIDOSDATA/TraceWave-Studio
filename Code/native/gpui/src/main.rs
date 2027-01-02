@@ -92,7 +92,7 @@ impl Studio
         {
             0
         }
-        else if self.toolbar_focus.contains_focused(window,cx)
+        else if self.toolbar_focus.contains_focused(window,cx) || self.environment_button.is_focused(window)
         {
             1
         }
@@ -373,7 +373,7 @@ impl Render for Studio
             }
             else
             {
-                self.recent.sync_focus(window, cx);
+                self.recent.sync_focus(window);
             }
         }
         if let Some(palette) = &mut self.command_palette

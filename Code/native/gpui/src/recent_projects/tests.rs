@@ -81,6 +81,66 @@ fn terms_can_span_project_name_and_folder_without_joining_them()
     assert!(!query("IFA 원호", "이전 결과", "원호 제외"));
 }
 
+/// @brief 폴더의 띄어쓰기와 두 경로 구분자를 검색에서만 맞추고 원본과 다른 폴더를 구별한다.
+#[test]
+fn korean_folder_terms_match_across_windows_path_separators()
+{
+    let name = "검수 복구 후보와 과거 S11";
+    let path = r"C:\설계\측정 12 VHF\이전 결과";
+    for query in ["측정12 vhf/이전결과 S11", r"과거s11 측정12VHF\이전", "측정  12 vhF 이전", "  "]
+    {
+        assert!(selection::matches(name, path, query), "{query}");
+    }
+    for query in ["측정 04 UHF", "측정12 vhf/다른결과", "s11설계", "측정12이전결과"]
+    {
+        assert!(!selection::matches(name, path, query), "{query}");
+    }
+    assert!(selection::matches(name, "측정 04 UHF/이전 결과", r"측정04 uhf\이전결과"));
+}
+
+/// @brief 조합과 커서 이동은 필터를 바꾸지 않고 공백만 고친 확정 검색도 이전 열기와 행을 만료한다.
+#[test]
+fn committed_query_expires_previous_actions_even_when_rows_match()
+{
+    let mut view = selection::Listing::default();
+    let initial = "측정 04 UHF";
+    view.commit_query(Some(initial));
+    assert_eq!(view.update(vec![3], Some(11)), Some(0));
+    let original = (view.rows_id, view.action_id);
+    view.commit_query(None);
+    assert_eq!(view.query, initial);
+    view.commit_query(Some(initial));
+    assert_eq!((view.rows_id, view.action_id), original);
+    for query in ["측정04 uhf", "  측정04  uhf  ", initial]
+    {
+        let previous = (view.rows_id, view.action_id);
+        view.commit_query(Some(query));
+        assert_eq!(view.update(vec![3], Some(11)), None);
+        assert_eq!(view.selected, Some(3));
+        assert_ne!(previous.0, view.rows_id);
+        assert_ne!(previous.1, view.action_id);
+        assert_ne!(original.0, view.rows_id);
+        assert_ne!(original.1, view.action_id);
+    }
+    view.commit_query(Some(""));
+    assert_eq!(view.update((0..12).collect(), Some(11)), Some(11));
+}
+
+/// @brief 경로 선택 방식과 실행 중인 코어 버전만 표시한다. 지정한 경로의 연결을 추정하지 않는다.
+#[test]
+fn startup_reports_worker_selection_without_claiming_a_response()
+{
+    let mut paths = tracewave_core::DesktopRuntimePaths::default();
+    let [core, cad, solver] = layout::environment_lines(&paths);
+    assert!(core.contains(tracewave_core::DesktopRuntimeCheck::core_version()));
+    assert_eq!(cad, "CAD · 자동 검색");
+    assert_eq!(solver, "openEMS · 자동 검색");
+    paths.cad = Some(PathBuf::from("한글 경로/CAD.exe"));
+    let [_, cad, solver] = layout::environment_lines(&paths);
+    assert_eq!(cad, "CAD · 직접 지정");
+    assert_eq!(solver, "openEMS · 자동 검색");
+}
+
 #[test]
 fn cached_time_keeps_original_offset_when_it_is_not_utc()
 {

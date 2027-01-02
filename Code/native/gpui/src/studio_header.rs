@@ -108,7 +108,14 @@ impl Studio
         cx.notify();
     }
 
-    /// @brief 상단 도구에서 직접 열 때만 해당 단추를 복귀 위치로 지정한다.
+    /// @brief 시작 화면과 열린 프로젝트에서 같은 환경 진단 단추로 복귀한다.
+    pub(crate) fn open_environment(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.environment_button.focus(window, cx);
+        self.show_environment(cx);
+    }
+
+    /// @brief 시작 화면에서는 실행 환경 안에 진단 단추가 있으므로 두 번 배치하지 않는다.
     fn header_tools(&self, cx: &mut Context<Self>) -> Div
     {
         let colors = preferences::system_colors(preferences::current(cx));
@@ -122,12 +129,9 @@ impl Studio
             .child(detach.on_click(cx.listener(Self::open_note)))
             .child(tool("open-catalog", CATALOG_LABEL, 2)
                 .on_click(cx.listener(Self::open_catalog)))
-            .child(tool("open-environment", ENVIRONMENT_LABEL, 21).track_focus(&self.environment_button)
-                .on_click(cx.listener(|studio, _, window, cx|
-                {
-                    studio.environment_button.focus(window, cx);
-                    studio.show_environment(cx);
-                })))
+            .when(self.workspace.is_some(), |tools| tools
+                .child(tool("open-environment", ENVIRONMENT_LABEL, 21).track_focus(&self.environment_button)
+                    .on_click(cx.listener(Self::open_environment))))
             .child(tool("open-preferences", PREFERENCES_LABEL, 22).track_focus(&self.preferences_button)
                 .on_click(cx.listener(|studio, _, window, cx|
                 {

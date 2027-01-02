@@ -11,6 +11,7 @@ const MAX_RECENT: usize = 12;
 #[derive(Default)]
 pub(super) struct Listing
 {
+    pub(super) query: String,
     pub(super) visible: Vec<usize>,
     pub(super) selected: Option<usize>,
     pub(super) rows_id: usize,
@@ -19,6 +20,22 @@ pub(super) struct Listing
 
 impl Listing
 {
+    /// @brief 조합 중에는 직전 검색을 유지하고, 확정한 원문이 바뀌면 같은 행의 이전 요청도 만료한다.
+    pub(super) fn commit_query(&mut self, query: Option<&str>)
+    {
+        if let Some(query) = query && self.query != query
+        {
+            query.clone_into(&mut self.query);
+            self.expire_rows();
+        }
+    }
+
+    fn expire_rows(&mut self)
+    {
+        self.rows_id += 1;
+        self.action_id += 1;
+    }
+
     /// @brief 검색 결과가 달라졌을 때만 현재 선택을 드러낼 표시 순번을 돌려준다.
     pub(super) fn update(&mut self, visible: Vec<usize>, preferred: Option<usize>) -> Option<usize>
     {
@@ -27,9 +44,8 @@ impl Listing
         if self.visible != visible
         {
             reveal = selected.and_then(|index| visible.iter().position(|row| *row == index));
-            self.rows_id += 1;
             self.visible = visible;
-            self.action_id += 1;
+            self.expire_rows();
         }
         else if self.selected != selected
         {
@@ -60,15 +76,20 @@ impl Rows
     }
 }
 
-/// @brief 한글 이름과 폴더에 흩어진 단어를 함께 검색한다.
+/// @brief 공백과 경로 구분자는 검색에서만 맞춘다. 이름의 끝과 경로의 시작은 이어 붙이지 않는다.
 pub(super) fn matches(name: &str, path: &str, query: &str) -> bool
 {
-    let name = name.to_lowercase();
-    let path = path.to_lowercase();
+    if query.trim().is_empty()
+    {
+        return true;
+    }
+    let compact = |text: &str| text.split_whitespace().collect::<String>().to_lowercase();
+    let name = compact(name);
+    let path = compact(path).replace('\\', "/");
     query.split_whitespace().all(|word|
     {
         let term = word.to_lowercase();
-        name.contains(&term) || path.contains(&term)
+        name.contains(&term) || path.contains(&term.replace('\\', "/"))
     })
 }
 
@@ -82,13 +103,13 @@ impl RecentProjects
     }
 
     /// @brief 검색으로 기존 선택이 가려지면 첫 표시 행에만 상세 명령을 연결한다.
-    pub(crate) fn sync_focus(&mut self, window: &Window, cx: &Context<Studio>)
+    pub(crate) fn sync_focus(&mut self, window: &Window)
     {
         if self.loading
         {
             return;
         }
-        let visible = self.visible(cx);
+        let visible = self.visible();
         let focused = self.focus.handles.iter().position(|handle| handle.is_focused(window));
         let mut focused_position = None;
         if self.focus.previous != focused
@@ -111,7 +132,7 @@ impl RecentProjects
     /// @brief 필터로 제외된 행은 건너뛰고 실제 프로젝트 번호로 초점과 상세를 연결한다.
     fn navigate(&self, index: usize, key: &str, window: &mut Window, cx: &mut Context<Studio>)
     {
-        let visible = self.visible(cx);
+        let visible = &self.view.visible;
         if let Some(position) = visible.iter().position(|row| *row == index)
             && let Some(next) = next_index(position, visible.len(), key)
             && let Some(handle) = self.focus.handles.get(visible[next])
@@ -122,12 +143,11 @@ impl RecentProjects
     }
 
     /// @brief 조합이 끝나기 전에는 부분 음절로 항목을 제거하지 않는다.
-    pub(super) fn visible(&self, cx: &Context<Studio>) -> Vec<usize>
+    fn visible(&self) -> Vec<usize>
     {
-        let query = self.search.read(cx).committed_value().unwrap_or_default();
         self.projects.iter().enumerate().filter_map(|(index, project)|
         {
-            matches(&project.name, &display_path(&project.path), query).then_some(index)
+            matches(&project.name, &display_path(&project.path), &self.view.query).then_some(index)
         }).collect()
     }
 
@@ -150,7 +170,8 @@ impl RecentProjects
             .child(layout::columns(&project.name, &abbreviated_path(&project.path), &abbreviated_date(date), status, compact, active))
             .on_key_down(cx.listener(move |studio, event: &gpui::KeyDownEvent, window, cx|
             {
-                if !event.keystroke.modifiers.modified() && !studio.choosing_project && !studio.recent.loading
+                if studio.recent.view.rows_id == rows_id && !studio.choosing_project && !studio.recent.loading
+                    && !event.keystroke.modifiers.modified()
                 {
                     studio.recent.navigate(index, &event.keystroke.key, window, cx);
                 }
