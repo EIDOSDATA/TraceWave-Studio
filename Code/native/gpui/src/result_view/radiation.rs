@@ -206,19 +206,20 @@ impl RadiationView
             .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf6f9fc)).px_2().w_full().min_w_0()
             .flex().flex_col().gap_1().focus(|style| style.border_color(rgb(0x1464ce)))
             .on_key_down(cx.listener(actions::key_down));
+        let polarization = || status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}"));
         let controls = div().flex().flex_col().gap_1()
             .child(self.controls(theta, rows, columns, end, height.is_some(), cx))
             .child(status("radiation-sample-state", state))
-            .child(status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}")))
+            .when(height.is_none(), |panel| panel.child(polarization()))
             .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs());
-        let table = samples::render(self, self.phi_offset..end, height.unwrap_or(px(400.)), cx);
+        let table = samples::render(self, self.phi_offset..end, height, cx);
         let group = if height.is_some()
         {
-            // 각도와 표가 먼저 들어가야 한다. 이동 단추까지 함께 들어가면 같은 화면에 표시한다.
+            // 절단면에서 넘어온 방향의 축비와 상대 위상도 선택 표본과 함께 이동한다.
             let direction = div().flex().flex_wrap().items_center().gap_2()
                 .child(self.theta_label(theta, rows)).child(self.phi_label(columns));
             let samples = div().flex().flex_col().gap_1()
-                .child(fields.py(direction_padding(viewport)).child(direction)).child(table);
+                .child(fields.gap_0().child(direction).child(polarization())).child(table);
             self.table_focus.track_trailing_preview(div().flex().flex_col().gap_2().child(controls).child(samples))
         }
         else
@@ -302,16 +303,10 @@ impl RadiationView
     }
 }
 
-/// @brief 짧은 본문에서는 초점 여백과 각도 한 줄을 제외한 높이로 표를 제한하고 두 줄로 감긴 표본 한 행은 남긴다.
+/// @brief 짧은 본문에서는 선택 각도와 편파 두 줄, 초점 여백을 빼고 표본 한 행의 높이를 보장한다.
 fn compact_table_height(viewport: Pixels) -> Option<Pixels>
 {
-    (viewport < px(700.)).then(|| (viewport - px(60.)).clamp(px(194.), px(400.)))
-}
-
-/// @brief 짧은 본문에서 키 안내의 아랫부분만 걸리지 않도록 남는 여백을 선택 각도의 위아래에 둔다.
-fn direction_padding(viewport: Pixels) -> Pixels
-{
-    if viewport < px(300.) { px(6.) } else { px(0.) }
+    (viewport < px(700.)).then(|| (viewport - px(80.)).clamp(px(178.), px(400.)))
 }
 
 /// @brief 차트에서 선택한 φ가 편파 표의 처음 또는 끝 열에 있어도 그 표본이 속한 묶음을 연다.

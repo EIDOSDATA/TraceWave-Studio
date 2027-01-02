@@ -3,23 +3,23 @@
 use super::{phi_position, polarization_row, selection::{same_page, sample, shifted, state}};
 use serde_json::{Value, json};
 
-/// @brief 144 DPI의 두 배율에서 초점 여백과 선택 줄을 남긴 뒤에도 여섯 칸이 두 줄로 감긴 표본을 표시한다.
+/// @brief 144 DPI의 두 배율에서 초점 여백과 선택 방향·편파 두 줄을 남긴 뒤에도 여섯 칸이 두 줄로 감긴 표본을 표시한다.
 #[test]
 fn selected_angles_fit_above_a_wrapped_sample()
 {
-    use super::{compact_table_height, direction_padding, px};
-    for (height, summary, row) in [(389., 42., 285.), (495., 34., 230.)]
+    use super::{compact_table_height, px};
+    for (height, summary, row) in [(389., 42., 264.), (495., 34., 230.)]
     {
         let viewport = px(height / 1.5);
         let table = compact_table_height(viewport).unwrap() * 1.5;
         assert!(table - px(3.) >= px(row));
-        // 선택 각도의 위아래 여백과 테두리, 표와의 간격을 제외하고 초점 여백을 양끝에 남긴다.
+        // 선택 각도와 축비·상대 위상, 테두리, 표와의 간격을 제외하고 초점 여백을 양끝에 남긴다.
         let gap = if height < 400. { 8. } else { 6. };
-        let region = table + px(summary + 3. + gap) + direction_padding(viewport) * 3.;
+        let region = table + px(summary * 2. + 3. + gap);
         assert!(region + px(18.) <= px(height));
         if height < 400.
         {
-            assert!(px(height - 9.) - region <= px(15.));
+            assert!(px(height - 9.) - region <= px(17.));
         }
     }
     assert_eq!(compact_table_height(px(699.)), Some(px(400.)));
