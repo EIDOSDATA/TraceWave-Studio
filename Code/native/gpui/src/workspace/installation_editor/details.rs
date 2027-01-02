@@ -4,7 +4,7 @@ use super::draft::caption;
 use super::model::{KEYS, Review, field};
 use super::{InstallationEditor, label, section_title};
 use crate::board_scene::LayerVisibility;
-use gpui::{Div, Role, canvas, div, prelude::*, px, rgb};
+use gpui::{Div, Role, Stateful, canvas, div, prelude::*, px, rgb};
 use serde_json::Value;
 
 /// @brief 누락 목록은 코어의 판정만 사용하고 알려진 조건의 제목으로 읽어 준다.
@@ -62,7 +62,7 @@ pub(super) fn part_status(selection: &Value, part: &Value) -> String
 impl InstallationEditor
 {
     /// @brief 저장한 값과 코어가 확인한 값을 비교하고 변경된 항목만 강조한다.
-    pub(super) fn comparison(&self, review: &Review, narrow: bool) -> Div
+    pub(super) fn comparison(&self, review: &Review, narrow: bool, target: Option<Stateful<Div>>) -> Div
     {
         let title = if self.applied.is_some()
         {
@@ -73,7 +73,8 @@ impl InstallationEditor
             "설치 조건 변경 검토"
         };
         let order = review.comparison_keys(&self.source, narrow);
-        let heading = if narrow
+        let inline = target.is_some();
+        let heading = if narrow && !inline
         {
             format!("{title} · {}", self.source.fields.values["name"])
         }
@@ -81,26 +82,31 @@ impl InstallationEditor
         {
             title.to_owned()
         };
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title(heading))
-            .children(order.into_iter().map(|key|
+        let reason = review.reason_position(&self.source, inline);
+        let row = |key: &str|
+        {
+            let before = display(&self.source.report, key);
+            let after = display(&review.report, key);
+            let name = caption(&review.report, key);
+            let changed = before != after;
+            let text = if changed
             {
-                let before = display(&self.source.report, key);
-                let after = display(&review.report, key);
-                let name = caption(&review.report, key);
-                let changed = before != after;
-                let text = if changed
-                {
-                    format!("{name}  {before} → {after}")
-                }
-                else
-                {
-                    format!("{name}  {after}")
-                };
-                label(format!("installation-reviewed-{key}"), text).w_full().p_2()
-                    .when(changed, |row| row.bg(rgb(0xe3f0fb)).text_color(rgb(0x124778)))
-            }))
+                format!("{name}  {before} → {after}")
+            }
+            else
+            {
+                format!("{name}  {after}")
+            };
+            label(format!("installation-reviewed-{key}"), text).w_full().px_2()
+                .when(!inline, |row| row.py_2())
+                .when(changed, |row| row.bg(rgb(0xe3f0fb)).text_color(rgb(0x124778)))
+        };
+        div().w_full().flex().flex_col().gap_2().when(inline, |table| table.gap_1())
+            .child(section_title(heading))
+            .children(target)
+            .children(order[..reason].iter().copied().map(row))
             .child(label("installation-reviewed-reason", format!("변경 사유  {}", review.fields.reason)))
+            .children(order[reason..].iter().copied().map(row))
     }
 
     /// @brief 온습도 대조의 누락을 설치 조건 전체의 미정 목록과 구분한다.

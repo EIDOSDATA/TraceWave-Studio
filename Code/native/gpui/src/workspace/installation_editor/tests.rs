@@ -337,3 +337,29 @@ fn compact_review_prioritizes_changed_conditions_in_field_order()
     assert_eq!(&review.comparison_keys(&source, true)[..2], &["humidity", "measurement_calibration"]);
     assert_eq!(review.first_change(&source), Some("humidity"));
 }
+
+/// @brief 동명 비활성 대상을 검토할 때 변경값 다음에 사유를 한 번 배치하고 나머지 조건은 유지한다.
+#[test]
+fn compact_review_groups_the_reason_with_only_actual_changes()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut fields = source.fields.clone();
+    fields.reason = "설치 습도 및 측정 교정 상태 문구 확인".to_owned();
+    fields.values.insert("measurement_calibration", "미정".to_owned());
+    for (humidity, expected) in [("", 1), ("0.0000", 2), ("37.2500", 2)]
+    {
+        fields.values.insert("humidity", humidity.to_owned());
+        let review = source.review(&project, fields.clone()).unwrap();
+        let order = review.comparison_keys(&source, true);
+        let index = review.reason_position(&source, true);
+        assert_eq!(index, expected);
+        assert_eq!(order[index - 1], "measurement_calibration");
+        assert_eq!(order[index], "name");
+        assert_eq!(review.reason_position(&source, false), order.len());
+        assert_eq!(review.fields.reason, fields.reason);
+        assert_eq!(source.scenario, OTHER);
+        assert_eq!(source.selection["active_scenario_id"], json!(ACTIVE));
+    }
+    assert_eq!(project.head(), source.revision);
+}

@@ -31,7 +31,9 @@ impl InputReview
             let check = crate::workspace::control_frame_base("solver-input-check", "현재 입력 검사", 31)
                 .child("현재 입력 검사").border_1()
                 .bg(gpui::rgb(0x1464ce)).border_color(gpui::rgb(0x1464ce)).text_color(gpui::rgb(0xffffff))
-                .hover(|button| button.bg(gpui::rgb(0x1157b3))).focus(|button| button.border_color(gpui::rgb(0x102f52)))
+                .hover(|button| button.bg(gpui::rgb(0x1157b3)))
+                .focus(|button| button.bg(gpui::rgb(0xdceaf8)).text_color(gpui::rgb(0x0b2545))
+                    .border_color(gpui::rgb(0x102f52)).underline())
                 .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)));
             bar = bar.child(self.check.track(check));
         }

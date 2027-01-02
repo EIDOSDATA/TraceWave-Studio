@@ -33,12 +33,13 @@ impl InstallationEditor
             (None, Some(issue)) => Some(super::feedback::alert(&issue.original, &issue.guidance)),
             _ => None,
         };
+        let inline = narrow && self.review.is_some() && self.applied.is_none();
+        let (choices, target) = self.scenarios(inline, cx);
         let center = match &self.review
         {
-            Some(review) => self.comparison(review, narrow),
+            Some(review) => self.comparison(review, narrow, target),
             None => self.draft.form(width < px(620.), issue.as_ref().map(|issue| issue.key)),
         };
-        let choices = self.scenarios(cx);
         let editor = panel().child(center);
         let details = panel().child(self.diagnosis()).child(self.board());
         let row = div().w_full().flex().gap_3().items_start();
@@ -71,9 +72,10 @@ impl InstallationEditor
             .child(self.actions(cx))
     }
 
-    /// @brief 동일 이름이라도 UUID를 바탕으로 활성 환경과 편집 대상을 구분한다.
-    fn scenarios(&self, cx: &mut Context<Workspace>) -> Div
+    /// @brief 좁은 검토표로 옮긴 편집 대상은 목록에 다시 넣지 않는다. 다른 후보의 순서는 유지한다.
+    fn scenarios(&self, inline: bool, cx: &mut Context<Workspace>) -> (Div, Option<Stateful<Div>>)
     {
+        let mut target = None;
         let active = self.source.selection["active_scenario_id"].as_str();
         let mut area = panel().child(section_title("설치 시나리오"))
             .child(label("installation-mode", "편집 대상을 바꿔도 활성 환경은 유지됩니다.".to_owned()))
@@ -91,7 +93,13 @@ impl InstallationEditor
                 "비활성"
             };
             let title = format!("{name} · {state} · {id}");
-            if id == self.source.scenario
+            if id == self.source.scenario && inline
+            {
+                let caption = format!("편집 대상 · {name} · {state}");
+                target = Some(label(key, format!("{caption}\n{id}")).aria_value(format!("{caption} · {id}"))
+                    .w_full().px_2().py_1().bg(rgb(0xdceaf8)).text_color(rgb(0x124778)));
+            }
+            else if id == self.source.scenario
             {
                 area = area.child(label(key, format!("편집 대상 · {title}"))
                     .p_2().w_full().bg(rgb(0xdceaf8)).text_color(rgb(0x124778)));
@@ -109,7 +117,7 @@ impl InstallationEditor
                 area = area.child(label(key, title));
             }
         }
-        area
+        (area, target)
     }
 
     /// @brief 적용 전 검토와 적용 후 저장을 같은 초점 위치에서 순차적으로 실행한다.

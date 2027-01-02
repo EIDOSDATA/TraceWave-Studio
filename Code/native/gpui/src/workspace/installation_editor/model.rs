@@ -161,6 +161,16 @@ impl Review
         order
     }
 
+    /// @brief 대상과 변경값을 함께 읽는 좁은 검토표에서만 사유를 변경된 행 바로 뒤에 둔다.
+    pub(super) fn reason_position(&self, source: &Source, inline: bool) -> usize
+    {
+        if inline
+        {
+            return KEYS.iter().filter(|key| self.changed(source, key)).count();
+        }
+        KEYS.len()
+    }
+
     /// @brief 입력 복귀와 검토표의 순서에 같은 값 비교를 사용한다.
     fn changed(&self, source: &Source, key: &str) -> bool
     {
