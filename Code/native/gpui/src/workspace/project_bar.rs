@@ -25,7 +25,7 @@ impl Pane
     }
 }
 
-/// @brief 현재 작업은 색과 접근성 이름으로 구분하고 모든 작업은 같은 이동 경로를 거친다.
+/// @brief 현재 작업은 밑줄과 접근성 이름으로 표시하고, 초점은 별도 테두리로 구분한다.
 fn destination(id: &'static str, title: &'static str, order: isize, current: bool) -> Stateful<Div>
 {
     let name = if current
@@ -38,9 +38,10 @@ fn destination(id: &'static str, title: &'static str, order: isize, current: boo
     };
     control_frame_base(id, name, order).text_sm().px_3().py_1().rounded(px(3.))
         .border_1().border_color(gpui::rgba(0)).child(title)
-        .when(current, |tab| tab.bg(rgb(0x1464ce)).text_color(rgb(0xffffff)))
+        .when(current, |tab| tab.relative().bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
+            .child(div().absolute().left(px(6.)).right(px(6.)).bottom(px(2.)).h(px(2.)).bg(rgb(0xffffff))))
         .when(!current, |tab| tab.hover(|style| style.bg(rgb(0xe7effb))))
-        .focus(|style| style.border_color(rgb(0x102f52)))
+        .focus(|style| style.border_color(rgb(0x051329)))
 }
 
 /// @brief 화면에는 저장 개정의 앞 여덟 자리를, 접근성 값에는 전체 식별자를 제공한다.

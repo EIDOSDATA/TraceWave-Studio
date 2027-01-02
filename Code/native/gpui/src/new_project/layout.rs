@@ -62,7 +62,7 @@ impl NewProject
             .child(self.folder_target.track(&self.scroll, folder).flex_none())
             .child(self.units(cx))
             .child(label("new-project-unset",
-                "주파수와 물성은 자동으로 채우지 않습니다. 생성 후 설계 목표와 기판, 형상을 입력하세요.".to_owned())
+                "주파수와 물성은 자동으로 채우지 않습니다.\n생성 후 설계 목표와 기판, 형상을 입력하세요.".to_owned())
                 .flex_none().p_2().bg(rgb(0xeaf3ff)));
         let pane = dialog.child(body)
             .when(picking, |pane| pane.child(div().id("project-picker-status").accessibility_id("project-picker-status")
