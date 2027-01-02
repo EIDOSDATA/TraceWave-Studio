@@ -2,7 +2,7 @@
 
 use super::model::rows;
 use super::section::interval;
-use super::selection::{Place, values};
+use super::selection::{Comparison, Place, values};
 use super::{StackEditor, Workspace};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, Role, Stateful, div, prelude::*, rgb};
@@ -22,7 +22,7 @@ pub(super) fn choice_name(name: &str, selected: bool) -> String
 }
 
 /// @brief 저장한 층명, 재료와 단면을 코어가 제공한 순서와 단위로 대조한다.
-pub(super) fn table(editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
+pub(super) fn table(editor: &StackEditor, comparison: &Comparison, cx: &mut Context<Workspace>) -> Div
 {
     let stack = &editor.source.report["stack_review"];
     let layers = rows(&stack["rows"]);
@@ -34,7 +34,7 @@ pub(super) fn table(editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
         .child(row("header", ["층", "재료", "두께", "Z 범위"].map(str::to_owned), true));
     for (index, layer) in layers.iter().enumerate()
     {
-        table = table.child(layer_row(index, layer, editor, cx));
+        table = table.child(layer_row(index, layer, editor, comparison, cx));
     }
     div().w_full().flex().flex_col().gap_1()
         .child(section_title("구성 층 (mm)"))
@@ -49,7 +49,7 @@ pub(super) fn table(editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
 }
 
 /// @brief 행의 어느 열을 눌러도 같은 층으로 이동하고 키보드에서는 첫 열의 단추 한 곳만 방문한다.
-fn layer_row(index: usize, layer: &Value, editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
+fn layer_row(index: usize, layer: &Value, editor: &StackEditor, comparison: &Comparison, cx: &mut Context<Workspace>) -> Div
 {
     let cells = values(&editor.source, layer);
     let key = index.to_string();
@@ -97,7 +97,7 @@ fn layer_row(index: usize, layer: &Value, editor: &StackEditor, cx: &mut Context
     {
         line = line.child(cell(&key, column, value, Role::Cell));
     }
-    entry.table.track(&editor.scroll, line)
+    comparison.track(entry, Place::Table, line)
 }
 
 /// @brief 표의 머리글과 선택하지 못하는 행도 같은 열 너비로 정렬한다.

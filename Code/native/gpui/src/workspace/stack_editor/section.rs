@@ -1,7 +1,7 @@
 //! @brief 코어의 SI 단면 검토를 층 식별도와 두께·Z 범위 대조표로 표시한다.
 
 use super::model::rows;
-use super::selection::Place;
+use super::selection::{Comparison, Place};
 use super::{StackEditor, Workspace};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
@@ -47,7 +47,7 @@ pub(super) fn nominal(value: &str) -> String
 }
 
 /// @brief 단면도의 색과 텍스트로 층 역할을 함께 식별한다.
-fn strip(row: &Value, surface: bool, editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
+fn strip(row: &Value, surface: bool, editor: &StackEditor, comparison: &Comparison, cx: &mut Context<Workspace>) -> Div
 {
     let name = row["name"].as_str().unwrap_or("이름 미정");
     let (role, color, thickness) = if surface
@@ -91,19 +91,19 @@ fn strip(row: &Value, surface: bool, editor: &StackEditor, cx: &mut Context<Work
                 // @brief 한글 조합을 확인한 뒤 선택이 허용된 경우에만 초점을 넘긴다.
                 window.prevent_default();
             })
-            .child(description)
+            .child(description.min_w_0())
             .when(selected, |line| line.child(div().flex_none().text_size(px(13.)).text_color(rgb(0x15395b)).child("✓ 선택")))
             .on_click(cx.listener(move |view, _, window, cx|
             {
                 view.pick_stack_layer(key, &handle, Place::Strip, window, cx);
             }));
-        return entry.strip.track(&editor.scroll, button);
+        return comparison.track(entry, Place::Strip, button);
     }
     div().w_full().px_2().py_1().bg(rgb(color)).child(description)
 }
 
 /// @brief 저장된 기본 층은 낮은 Z부터 기록돼 있어 위에서 아래로 볼 때 역순으로 나열한다.
-pub(super) fn diagram(report: &Value, editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
+pub(super) fn diagram(report: &Value, editor: &StackEditor, comparison: &Comparison, cx: &mut Context<Workspace>) -> Div
 {
     let stack = &report["stack_review"];
     let surfaces = rows(&stack["surfaces"]);
@@ -111,11 +111,11 @@ pub(super) fn diagram(report: &Value, editor: &StackEditor, cx: &mut Context<Wor
     let mut bands = div().w_full().flex().flex_col().gap_1();
     for row in surfaces.iter().filter(|row| row["side"] == "top")
     {
-        bands = bands.child(strip(row, true, editor, cx));
+        bands = bands.child(strip(row, true, editor, comparison, cx));
     }
     for row in layers.iter().rev()
     {
-        bands = bands.child(strip(row, false, editor, cx));
+        bands = bands.child(strip(row, false, editor, comparison, cx));
     }
     if layers.is_empty()
     {
@@ -123,12 +123,20 @@ pub(super) fn diagram(report: &Value, editor: &StackEditor, cx: &mut Context<Wor
     }
     for row in surfaces.iter().filter(|row| row["side"] == "bottom")
     {
-        bands = bands.child(strip(row, true, editor, cx));
+        bands = bands.child(strip(row, true, editor, comparison, cx));
     }
-    div().w_full().flex().flex_col().gap_2()
-        .child(section_title("기판 단면"))
-        .child(label("stack-diagram-caption", "층 식별용 도식 · 두께 단위 mm".to_owned()))
-        .child(bands)
+    let title = div().w_full().flex().flex_col().gap_2().child(section_title("기판 단면"));
+    let caption = label("stack-diagram-caption", "층 식별용 도식 · 두께 단위 mm".to_owned());
+    // 작은 창에서는 단면을 표의 제목 바로 옆에서 시작해 구성 열 이름도 남긴다.
+    let diagram = if comparison.together()
+    {
+        title.child(bands).child(caption)
+    }
+    else
+    {
+        title.child(caption).child(bands)
+    };
+    diagram
         .child(label("stack-z-reference", "기판 원점 기준 Z · 두께 비례 생략".to_owned()))
         .child(label("stack-em-exclusions", format!("해석 제외 {}건", rows(&report["em_status"]).len())))
 }

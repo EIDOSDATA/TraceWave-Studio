@@ -10,6 +10,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+mod comparison;
+pub(super) use comparison::Comparison;
+
 #[cfg(test)]
 mod tests;
 
@@ -95,6 +98,7 @@ pub(super) struct Selection
     selected: Option<Uuid>,
     order: Vec<Uuid>,
     entries: HashMap<Uuid, Entry>,
+    shown: comparison::Shown,
 }
 
 /// @brief 한 층의 두 입력 경로는 같은 ID를 쓰고 서로 다른 초점 핸들을 가진다.
@@ -130,7 +134,7 @@ impl Selection
                 summary: format!("{} · 층 ID {id}", summary(source, layer)),
             });
         }
-        Self { selected: None, order, entries }
+        Self { selected: None, order, entries, shown: Default::default() }
     }
 
     /// @brief 화면 순번이나 이름을 사용하지 않고 개정의 기본 층 ID를 대조한다.
@@ -164,6 +168,7 @@ impl Selection
             Place::Table => &entry.table,
         };
         self.selected = Some(id);
+        self.shown.set(None);
         target.request();
         target.focus.focus(window, cx);
         cx.notify();

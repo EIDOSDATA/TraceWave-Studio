@@ -35,19 +35,27 @@ impl StackEditor
         let dialog = div().id(("stack-editor", self.nominal.entity_id())).accessibility_id("stack-editor")
             .role(Role::Dialog).aria_label("기본 적층 검토").w_full().flex_1().min_h_0().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::stack_key));
+        let width = window.viewport_size().width;
+        let together = width < px(760.) && width >= window.rem_size() * 32.;
+        let comparison = self.selection.comparison(&self.scroll, together && self.departure.is_none());
         if let Some((action, id)) = self.departure
         {
             return dialog.child(self.departure(action, id, cx));
         }
         let report = self.review.as_ref().map_or(&self.source.report, |review| &review.report);
-        let diagram = area().child(section::diagram(report, self, cx));
-        let layers = area().child(table::table(self, cx));
+        let diagram = area().child(section::diagram(report, self, &comparison, cx));
+        let layers = area().child(table::table(self, &comparison, cx));
         let summary = area().child(section::summary(report));
         let inputs = self.inputs(cx);
         let columns = div().w_full().flex().gap_2().items_start();
         let column = || div().flex().flex_col().min_w_0().gap_2();
-        let width = window.viewport_size().width;
-        let content = if width < px(760.)
+        let content = if together
+        {
+            let pair = div().w_full().flex().gap_2().items_start()
+                .child(diagram.w(relative(0.40)).flex_none()).child(layers.flex_1());
+            columns.flex_col().child(inputs.w_full()).child(comparison.reveal(pair)).child(summary.w_full())
+        }
+        else if width < px(760.)
         {
             columns.flex_col().child(inputs.w_full()).child(diagram.w_full())
                 .child(layers.w_full()).child(summary.w_full())
