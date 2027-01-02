@@ -10,6 +10,7 @@ use gpui::{Context, Div, FontWeight, KeyDownEvent, Role, Stateful, Window,
 #[derive(Clone, Copy)]
 pub(super) struct Palette
 {
+    pub(super) focus: preferences::CommandFocus,
     pub(super) paper: u32,
     pub(super) ink: u32,
     pub(super) line: u32,
@@ -27,6 +28,7 @@ impl Palette
     {
         Self
         {
+            focus: preferences::CommandFocus::new(colors),
             paper: colors.map_or(0xffffff, |colors| colors.background),
             ink: colors.map_or(0x20344c, |colors| colors.foreground),
             line: colors.map_or(0xd5deea, |colors| colors.foreground),
@@ -75,7 +77,7 @@ impl EnvironmentView
                 .when(self.section == section, |tab| tab.bg(rgb(palette.paper))
                     .font_weight(FontWeight::SEMIBOLD).border_color(rgb(palette.highlight)))
                 .hover(move |style| style.underline())
-                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline())
+                .focus(move |style| palette.focus.apply(style))
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
                 {
                     if view.probe.generation() != generation
@@ -145,7 +147,7 @@ impl EnvironmentView
                 let button = control_frame_base(format!("environment-close-{generation}"), "환경 진단 닫기", order)
                     .accessibility_id("environment-close").child("닫기")
                     .px_4().py_2().border_2().border_color(rgb(palette.line))
-                    .focus(move |style| style.underline().border_color(rgb(palette.highlight)))
+                    .focus(move |style| palette.focus.apply(style))
                     .hover(|style| style.underline());
                 panel.child(super::controls::activate(button, cx, move |view, window, _|
                 {

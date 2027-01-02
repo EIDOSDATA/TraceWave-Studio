@@ -73,7 +73,7 @@ impl EnvironmentView
                 .role(Role::RadioButton).aria_selected(selected).w_full().min_w_0().child(title)
                 .border_1().border_color(rgb(palette.line))
                 .when(selected, |button| button.border_color(rgb(palette.highlight)))
-                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
+                .focus(move |style| palette.focus.apply(style));
             let key = format!("environment-diagnostic-row-{id}");
             let row = div().id(key.clone()).accessibility_id(key.clone()).role(Role::Row).aria_row_index(index + 1)
                 .grid().grid_cols(12).gap_1().p_1().items_center().border_t_1().border_color(rgb(palette.line))

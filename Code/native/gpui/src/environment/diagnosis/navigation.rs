@@ -175,7 +175,7 @@ impl EnvironmentView
                 .aria_selected(index == self.diagnosis.selected).child(name)
                 .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
                     .border_color(rgb(palette.highlight)))
-                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
+                .focus(move |style| palette.focus.apply(style));
             let focus = targets.rows[index].focus.clone().tab_stop(index == self.diagnosis.selected);
             list = list.child(button.track_focus(&focus));
         }

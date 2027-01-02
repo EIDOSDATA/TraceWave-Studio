@@ -112,7 +112,6 @@ impl PreferencesView
                 .when(colors.is_none(), |row| row.rounded(px(0.)).border_color(rgb(0xd5deea))
                     .bg(rgb(background)))
                 .when(selected, |row| row.border_l_2())
-                .focus(|style| style.underline())
                 .when(selected && colors.is_none(), |row| row.border_color(rgb(0x1464ce)))
                 .child(columns([title.to_owned(), key.replace(", ", "\n"), context.to_owned(), status_lines(&status)],
                     selected, enlarged));

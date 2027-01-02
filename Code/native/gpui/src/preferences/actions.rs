@@ -94,7 +94,6 @@ impl PreferencesView
         {
             accessibility::system_frame(self.commands.key(id), title, 25 + index as isize, colors, false)
                 .track_focus(&self.commands.footer[index]).child(title)
-                .focus(|style| style.underline())
         };
         let mut actions = div().flex().flex_wrap().justify_end().gap_2();
         if self.review.is_some()
@@ -136,7 +135,7 @@ impl PreferencesView
                 .track_focus(&self.commands.footer[2]).child(apply_title)
                 .bg(rgb(0x1464ce)).border_1().border_color(rgb(0x1464ce)).text_color(rgb(0xffffff))
                 .hover(|style| style.bg(rgb(0x1157b3)))
-                .focus(|style| style.underline().border_color(rgb(0x20344c)))
+                .focus(|style| accessibility::CommandFocus::new(None).apply(style))
         }
         else
         {

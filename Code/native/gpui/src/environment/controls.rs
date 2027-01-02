@@ -75,7 +75,7 @@ impl EnvironmentView
             .accessibility_id(id).child(title).text_sm().px_2().py_1()
             .bg(rgb(palette.paper)).text_color(rgb(palette.ink)).border_2().border_color(rgb(palette.line))
             .hover(|style| style.underline())
-            .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
+            .focus(move |style| palette.focus.apply(style));
         activate(button, cx, move |view, window, cx|
         {
             if view.probe.generation() == generation && !view.diagnosis.saving

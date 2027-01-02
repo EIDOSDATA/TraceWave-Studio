@@ -147,7 +147,7 @@ impl EnvironmentView
         let button = control_frame_base("environment-check", label.clone(), 1)
             .track_focus(&self.check_focus).px_3().py_2().border_2().border_color(rgb(palette.highlight))
             .bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink))
-            .focus(move |style| style.underline().border_color(rgb(palette.ink)))
+            .focus(move |style| palette.focus.apply(style))
             .child(label);
         let button = if self.can_close()
         {

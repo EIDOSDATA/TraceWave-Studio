@@ -15,6 +15,48 @@ mod preview;
 pub(crate) use contrast::SystemColors;
 pub(crate) use input_frame::InputFrame;
 
+/// @brief 초점 안팎에서 경계를 읽을 수 있도록 본문 색상 쌍과 밑줄을 함께 사용한다.
+#[derive(Clone, Copy)]
+pub(crate) struct CommandFocus
+{
+    fill: u32,
+    text: u32,
+    edge: u32,
+}
+
+impl CommandFocus
+{
+    pub(crate) fn new(colors: Option<SystemColors>) -> Self
+    {
+        Self
+        {
+            fill: colors.map_or(0xdceaf8, |colors| colors.background),
+            text: colors.map_or(0x0b2545, |colors| colors.foreground),
+            edge: colors.map_or(0x102f52, SystemColors::focus_border),
+        }
+    }
+
+    pub(crate) fn apply(self, style: gpui::StyleRefinement) -> gpui::StyleRefinement
+    {
+        style.bg(rgb(self.fill)).text_color(rgb(self.text)).border_color(rgb(self.edge)).underline()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn command_focus_clears_both_sides_of_the_border()
+{
+    let focus = CommandFocus::new(None);
+    assert!(contrast::ratio(focus.text, focus.fill) >= 4.5);
+    for adjacent in [focus.fill, 0xffffff, 0xf1f4f8, 0xf8fafc]
+    {
+        assert!(contrast::ratio(focus.edge, adjacent) >= 3.);
+    }
+    let colors = SystemColors { background: 0, foreground: 0xffff00, selection: 0x111111, selection_text: 0xffffff };
+    let system = CommandFocus::new(Some(colors));
+    assert_eq!((system.fill, system.text, system.edge), (colors.background, colors.foreground, colors.foreground));
+}
+
 /// @brief 적용 정책이 Windows 대비 테마일 때만 네이티브 색상 쌍을 반환한다.
 pub(crate) fn system_colors(preferences: DesktopPreferences) -> Option<SystemColors>
 {
@@ -82,7 +124,7 @@ pub(super) fn system_frame(
     }
     else
     {
-        named_control_frame(id, title, order)
+        named_control_frame(id, title, order).focus(|style| CommandFocus::new(None).apply(style))
     }
 }
 
