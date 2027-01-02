@@ -188,9 +188,9 @@ impl StudyRecording
     }
 
     /// @brief 동일한 선택 상태를 두 입력 열과 하단 요약에 전달한다.
-    pub(super) fn render(&self, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, issue: Option<&Issue>, stacked: bool, cx: &mut Context<Workspace>) -> Div
     {
-        layout::render(self, issue, cx)
+        layout::render(self, issue, stacked, cx)
     }
 
     /// @brief 경고와 초점 모두 빈 선택 칸을 포함한 현재 화면 순서를 사용한다.

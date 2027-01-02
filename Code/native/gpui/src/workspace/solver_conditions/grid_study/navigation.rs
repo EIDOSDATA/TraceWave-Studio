@@ -82,11 +82,12 @@ impl GridStudy
             return;
         }
         let anchor = self.actions_anchor.clone();
+        let review = self.review_focus.clone();
         cx.on_next_frame(window, move |_, window, cx|
         {
             if check.is_focused(window)
             {
-                anchor.scroll_to(window, cx);
+                review.request(&anchor, window, cx);
                 window.on_next_frame(|window, _| window.refresh());
             }
         });

@@ -81,7 +81,8 @@ fn apply_button() -> gpui::Stateful<Div>
         .w(gpui::rems(10.)).flex().justify_center().border_1()
         .bg(rgb(0x125ca5)).text_color(rgb(0xffffff)).border_color(rgb(0x125ca5))
         .hover(|style| style.bg(rgb(0x104c95)))
-        .focus(|style| style.bg(rgb(0x083c78)).border_color(rgb(0x082a52)))
+        .focus(|style| style.bg(rgb(0xdceaf8)).text_color(rgb(0x0b2545))
+            .border_color(rgb(0x082a52)).underline())
 }
 
 impl LiteratureView

@@ -15,6 +15,7 @@ mod layout;
 mod levels;
 mod navigation;
 mod recording;
+mod review_focus;
 mod setup;
 use criteria::StudyCriteria;
 use feedback::Feedback;
@@ -113,6 +114,7 @@ pub(in crate::workspace) struct GridStudy
     plan_anchor: ScrollAnchor,
     actions: [FocusHandle; 3],
     actions_anchor: ScrollAnchor,
+    review_focus: review_focus::ReviewFocus,
     _reveal: Vec<Subscription>,
     status: PlanStatus,
     decision: Option<departure::Decision>,
@@ -146,15 +148,16 @@ impl GridStudy
         let plan_focus = cx.focus_handle().tab_index(62).tab_stop(true);
         let plan_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let mut reveal = vec![scroll_focus(&plan_focus, &plan_anchor, window, cx)];
+        let review_focus = review_focus::ReviewFocus::new(scroll);
+        let mut reveal = vec![review_focus.observe(&plan_focus, &plan_anchor, window, cx)];
         let actions = std::array::from_fn(|index| {
             let focus = cx.focus_handle().tab_index(63 + index as isize).tab_stop(true);
-            reveal.push(scroll_focus(&focus, &actions_anchor, window, cx));
+            reveal.push(review_focus.observe(&focus, &actions_anchor, window, cx));
             focus
         });
         Self { revision, condition, name, template, fields, page:StudyPage::Setup, navigation, recording, criteria, levels:vec![first],
             level_controls: Uuid::new_v4(), graded_air, plan_focus, plan_anchor,
-            actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None, warn_composition:false }
+            actions, actions_anchor, review_focus, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None, warn_composition:false }
     }
 
     fn level(index: usize, value: String, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Field
@@ -282,12 +285,12 @@ fn message(id: &'static str, role: Role, text: String) -> gpui::Stateful<Div>
     div().id(id).accessibility_id(id).role(role).aria_label(text.clone()).child(text)
 }
 
-fn plan_table(report: &Value) -> Div
+fn plan_table(report: &Value, together: bool) -> Div
 {
     let data = rows(&report["cases"]).iter().enumerate().map(|(index, row)| (format!("grid-study-candidate-{index}"),
         vec![format!("{}", index + 1), shown(&row["grid_mm"], "mm"), shown(&row["grid_points"], "개"),
             shown(&row["cells"], "개"), shown(&row["memory_bytes"], "바이트")])).collect();
-    div().flex().flex_col().gap_2().child(message("grid-study-ready", Role::Status,
+    div().flex().flex_col().gap_2().when(together, |table| table.gap_1()).child(message("grid-study-ready", Role::Status,
         "계획 검사 완료 · 같은 외곽과 PML 시작면 확인".to_owned()))
         .child(table_with_spans("grid-study-candidates", "검사한 연구 격자", &["수준", "기준 격자", "격자점", "셀", "예상 메모리"],
             &[1, 2, 2, 2, 3], data))

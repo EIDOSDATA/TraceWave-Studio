@@ -38,7 +38,11 @@ impl GridStudy
             (StudyPage::Criteria, Target::Criterion { profile, .. }) => self.criteria.is_open(profile),
             _ => false,
         });
+        let compact = stacked && self.page == StudyPage::Recording && !saved;
+        let together = compact && ready.is_some() && problem.is_none() && !self.warn_composition;
+        self.review_focus.set_layout(compact && (ready.is_none() || together), together);
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_3()
+            .when(compact, |pane| pane.gap_2())
             .child(self.heading(saved));
         if let PlanStatus::Saved(receipt) = &self.status
         {
@@ -49,16 +53,25 @@ impl GridStudy
             let page = match self.page
             {
                 StudyPage::Setup => self.setup(inline, cx),
-                StudyPage::Recording => self.recording.render(inline, cx),
+                StudyPage::Recording => self.recording.render(inline, stacked, cx),
                 StudyPage::Criteria =>
                 {
                     let count = self.level_values(cx).ok().map(|levels| levels.len());
                     self.criteria.render(count, inline, cx)
                 }
             };
-            body = body.child(self.navigation.tabs(self.page, cx))
-                .child(page)
-                .child(self.review(active, ready));
+            let review = self.review(active, ready, together);
+            let review = if together
+            {
+                let panel = div().w_full().flex().flex_col().gap_1().child(review)
+                    .child(self.actions(active, true, true, cx));
+                self.review_focus.track(panel, self.plan_focus.clone(), self.actions.clone())
+            }
+            else
+            {
+                review
+            };
+            body = body.child(self.navigation.tabs(self.page, cx)).child(page).child(review);
         }
         let body = body.when_some(problem.as_ref().filter(|_| inline.is_none()), |body, issue|
             {
@@ -70,7 +83,19 @@ impl GridStudy
                     "입력 중인 글자를 확정하거나 조합을 취소한 뒤 이동하십시오.".to_owned())
                     .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)))
             })
-            .child(self.actions(active, ready.is_some(), cx))
+            .when(!together, |body|
+            {
+                let bar = self.actions(active, ready.is_some(), false, cx);
+                if compact && ready.is_none()
+                {
+                    body.child(self.review_focus.track(div().w_full().child(bar),
+                        self.plan_focus.clone(), self.actions.clone()))
+                }
+                else
+                {
+                    body.child(bar)
+                }
+            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape" && view.grid_study.as_ref().is_some_and(|study| !study.composing(cx))
@@ -137,7 +162,7 @@ impl GridStudy
     }
 
     /// @brief 변경 전 계획과 현재 입력이 섞이지 않도록 상태에 맞는 안내만 노출한다.
-    fn review(&self, active: bool, ready: Option<&Value>) -> Div
+    fn review(&self, active: bool, ready: Option<&Value>, together: bool) -> Div
     {
         let body = div().min_w_0();
         if !active
@@ -151,7 +176,7 @@ impl GridStudy
             return body.child(div().id("grid-study-plan-review").accessibility_id("grid-study-plan-review")
                 .role(Role::Group).aria_label("격자 연구 계획 검토").track_focus(&self.plan_focus)
                 .anchor_scroll(Some(self.plan_anchor.clone())).border_2().border_color(gpui::rgba(0))
-                .focus(|style| style.border_color(rgb(0x1464ce))).child(plan_table(report)));
+                .focus(|style| style.border_color(rgb(0x1464ce))).child(plan_table(report, together)));
         }
         match self.status
         {
@@ -165,11 +190,12 @@ impl GridStudy
     }
 
     /// @brief 저장은 계획 확인과 구분하고 창이 좁으면 명령을 다음 줄에 이어서 표시한다.
-    fn actions(&self, active: bool, ready: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
+    fn actions(&self, active: bool, ready: bool, together: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let close = control("grid-study-close", "닫기", 63).track_focus(&self.actions[0]);
         let mut actions = div().id("grid-study-actions").anchor_scroll(Some(self.actions_anchor.clone()))
             .flex().flex_wrap().justify_end().gap_2().border_t_1().border_color(rgb(0xd5deea)).pt_3()
+            .when(together, |bar| bar.pt_1())
             .child(command(close, cx, Workspace::close_grid_study));
         if active
         {
@@ -233,5 +259,7 @@ fn primary(id: &'static str, title: &'static str, order: isize) -> Stateful<Div>
 {
     control_frame_base(id, title, order).child(title).border_1()
         .bg(rgb(0x1464ce)).border_color(rgb(0x1464ce)).text_color(rgb(0xffffff))
-        .hover(|button| button.bg(rgb(0x1157b3))).focus(|button| button.border_color(rgb(0x102f52)))
+        .hover(|button| button.bg(rgb(0x1157b3)))
+        .focus(|button| button.bg(rgb(0xdceaf8)).text_color(rgb(0x0b2545))
+            .border_color(rgb(0x102f52)).underline())
 }

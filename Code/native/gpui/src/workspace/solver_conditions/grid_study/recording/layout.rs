@@ -6,13 +6,25 @@ use crate::preferences::{SystemColors, current, system_colors};
 use crate::workspace::{control_frame_base, stroke};
 use gpui::{Context, Div, FontWeight, Role, Stateful, canvas, div, point, prelude::*, px, rgb};
 
-/// @brief 좁은 창에서는 두 번째 열을 아래로 보내고 같은 입력과 선택 요약을 유지한다.
-pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
+/// @brief 작은 창의 긴 방사 입력 아래로 손실 지원 안내와 요청 표가 밀리지 않게 한다.
+pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, stacked: bool, cx: &mut Context<Workspace>) -> Div
 {
+    let initial = stacked && !recording.selection.radiation && !recording.selection.loss;
+    let details = if stacked && !initial { Some(status(recording, true)) } else { None };
     let columns = div().flex().flex_wrap().items_start().gap_3()
-        .child(radiation(recording, issue, cx))
-        .child(loss(recording, issue, cx));
+        .child(radiation(recording, issue, initial, cx))
+        .child(loss(recording, issue, initial, details, cx));
+    div().min_w_0().flex().flex_col().gap_3()
+        .when(initial, |page| page.gap_1().child(status(recording, true)))
+        .child(columns)
+        .when(!stacked, |page| page.child(status(recording, false)))
+}
+
+/// @brief 요청과 검증 상태는 한 번만 표시하며 손실 해제 뒤에도 해석기의 지원 범위를 유지한다.
+fn status(recording: &StudyRecording, compact: bool) -> Div
+{
     let warning = div().flex().flex_col().gap_1().p_2().border_1()
+        .when(compact, |warning| warning.p_1())
         .border_color(rgb(0xf2d39c)).bg(rgb(0xfff6e6))
         .when(recording.selection.loss, |warning|
         {
@@ -27,13 +39,14 @@ pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut
     let summary = table_with_spans("grid-study-recording-summary", "연구 기록 요청과 검증 상태",
         &["원거리장", "독립 손실", "개별 손실 정확도", "제작과 측정"], &[2, 2, 3, 3],
         vec![("grid-study-recording-requests".to_owned(), row)]);
-    div().min_w_0().flex().flex_col().gap_3().child(columns).child(warning).child(summary)
+    div().min_w_0().flex().flex_col().gap_3().when(compact, |panel| panel.gap_1())
+        .child(warning).child(summary)
 }
 
 /// @brief 각 주파수를 독립된 입력란으로 제공하고 각도와 폐곡면 거리의 단위를 유지한다.
-fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Stateful<Div>
+fn radiation(recording: &StudyRecording, issue: Option<&Issue>, initial: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
-    let column = column("원거리장 기록", 308.)
+    let column = column("원거리장 기록", 308., initial)
         .id(format!("grid-study-radiation-{}", recording.controls.request(Output::Radiation)))
         .child(checkbox(recording, Output::Radiation, cx));
     if !recording.selection.radiation
@@ -49,12 +62,14 @@ fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context
 }
 
 /// @brief 지원하지 않는 도금 손실을 임의로 선택하거나 누락된 재료 물성을 가정하지 않는다.
-fn loss(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Stateful<Div>
+fn loss(recording: &StudyRecording, issue: Option<&Issue>, initial: bool, details: Option<Div>,
+    cx: &mut Context<Workspace>) -> Stateful<Div>
 {
-    column("독립 손실 기록", 256.)
+    column("독립 손실 기록", 256., initial)
         .id(format!("grid-study-loss-{}", recording.controls.request(Output::Loss)))
         .child(checkbox(recording, Output::Loss, cx))
         .when(recording.selection.loss, |column| column.child(field(recording, 6, issue)))
+        .children(details)
         .child(label("grid-study-loss-frequency", "직접 포트 주파수 · 방사 기록과 같은 주파수".to_owned()))
         .child(label("grid-study-loss-materials", "유전체와 도체의 물성은 프로젝트 원본에서 확인하십시오.".to_owned()))
 }
@@ -76,11 +91,13 @@ fn pair(recording: &StudyRecording, first: usize, issue: Option<&Issue>) -> Div
 }
 
 /// @brief 격자 조건과 같은 제목 높이와 열 사이 간격을 적용한다.
-fn column(title: &'static str, minimum: f32) -> Div
+fn column(title: &'static str, minimum: f32, initial: bool) -> Div
 {
     div().flex_1().min_w(px(minimum)).flex().flex_col().gap_2().text_sm()
+        .when(initial, |column| column.gap_1())
         .child(section_title(title).text_sm().font_weight(FontWeight::SEMIBOLD)
-            .bg(rgb(0xf4f7fb)).text_color(rgb(0x20344c)).px_2().py_2())
+            .bg(rgb(0xf4f7fb)).text_color(rgb(0x20344c)).px_2().py_2()
+            .when(initial, |heading| heading.py_1()))
 }
 
 /// @brief 화면의 체크 표시와 접근성 토글 상태를 같은 선택값에서 만든다.
