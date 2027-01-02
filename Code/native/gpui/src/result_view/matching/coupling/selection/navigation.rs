@@ -120,7 +120,8 @@ impl MatchingView
             format!("입력 표본 {}~{end}번 · 총 {total}개", offset + 1)
         };
         let range = status("matching-load-page", caption.clone()).role(Role::Group).aria_label(caption)
-            .p_1().focus(|style| style.bg(rgb(0xe7f1ff)))
+            .border_1().border_color(rgb(0xd5deea)).p_1()
+            .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce)))
             .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
             {
                 let key = event.keystroke.key.as_str();
