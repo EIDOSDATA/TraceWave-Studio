@@ -294,6 +294,23 @@ fn heatmap_follows_the_unobstructed_viewport()
     assert_eq!(heatmap_height(px(116.)), px(86.));
 }
 
+/// @brief 144 DPI에서 오류가 30픽셀을 차지한 직후와 경고가 해제된 직후에만 높이를 다시 맞춘다.
+#[test]
+fn field_warning_updates_the_rendered_height_without_a_focus_change()
+{
+    use super::layout::{heatmap_height, layout_changed};
+    use gpui::{px, size};
+    let pane = |height| size(px(692.), px(height));
+    let normal = pane(299. / 1.5);
+    let warning = pane(269. / 1.5);
+    assert!(layout_changed(normal, warning));
+    assert!(layout_changed(warning, normal));
+    assert_eq!((heatmap_height(normal.height) - heatmap_height(warning.height)) * 1.5, px(30.));
+    assert!(!layout_changed(warning, warning));
+    assert!(!layout_changed(pane(760.), pane(740.)));
+    assert!(layout_changed(warning, size(px(659.), warning.height)));
+}
+
 /// @brief 작은 창에서 도크와 범위 도구를 뺀 영역에만 두 열 배치를 적용한다.
 #[test]
 fn short_field_viewport_requires_room_for_both_columns()

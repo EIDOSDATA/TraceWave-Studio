@@ -19,6 +19,13 @@ pub(super) fn compact_columns(size: gpui::Size<gpui::Pixels>) -> bool
     size.height < px(460.) && size.width >= px(660.)
 }
 
+/// @brief 경고 행이 늘거나 줄었을 때 실제 표시에 영향을 주는 높이와 열 배치 변경만 다시 그린다.
+pub(super) fn layout_changed(previous: gpui::Size<gpui::Pixels>, current: gpui::Size<gpui::Pixels>) -> bool
+{
+    heatmap_height(previous.height) != heatmap_height(current.height)
+        || compact_columns(previous) != compact_columns(current)
+}
+
 /// @brief 단위 변환에서 생긴 끝자리 오차만 표시에서 줄인다. 근접 표본이 같아 보이면 원래 자릿수를 유지한다.
 pub(super) fn millimeters(axis: &[f64], index: usize) -> String
 {
@@ -102,7 +109,8 @@ impl FieldView
         let selected = image.selected_range(&u_axis, &v_axis);
         let original = image.original_number(self.marker);
         let caption = format!("{title} · {selected} · {frequency} · {extent} · 선택 {coordinate} · {original} · {value} · {magnitude} · {phase}");
-        let size = self.viewport.bounds().size;
+        let viewport = self.viewport.clone();
+        let size = viewport.bounds().size;
         let compact = compact_columns(size);
         let graph = div().flex_1().min_w(px(244.)).max_w_full().flex().flex_col().gap_1()
             .child(div().flex().flex_wrap().justify_between().items_center().gap_x_2()
@@ -115,7 +123,15 @@ impl FieldView
             .when(compact, |column| column
                 .child(selection_label("field-roi-selected", selected.clone()))
                 .child(status("field-frequency", frequency.clone())))
-            .child(self.marker_entry(cx));
+            .child(self.marker_entry(cx))
+            .on_children_prepainted(move |_, window, _|
+            {
+                // 범위 안내가 차지한 높이는 본문을 배치한 다음에만 알 수 있다.
+                if layout_changed(size, viewport.bounds().size)
+                {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            });
         let sample = div().id("field-marker-area").accessibility_id("field-marker-area")
             .role(Role::Group).aria_label("기록한 필드 표본")
             .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_1().p_2()
